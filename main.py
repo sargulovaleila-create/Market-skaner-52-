@@ -273,6 +273,17 @@ async def main(page: ft.Page):
             items.append(build_candle_canvas(bundle, width=min(360, (page.width or 360) - 44), height=185))
             items.append(ft.Text("Свечи | Синий: BB(20,2) | Жёлтый: EMA9 | Фиол: EMA21", size=10, color="#64748B"))
         items.append(ft.Text(clean_html(raw_text), size=12, color="#E2E8F0", selectable=True))
+        raw_pair = title.replace("PO OTC: ", "").strip()
+        if not bundle and (raw_pair in po_engine.PO_OTC_PAIRS or raw_pair in engine.ALL_PAIRS):
+            items.append(
+                ft.ElevatedButton(
+                    "📈 ОТКРЫТЬ ЖИВОЙ ГРАФИК (ФИБО + LIVE)",
+                    height=32,
+                    bgcolor="#1D4ED8",
+                    color="#FFFFFF",
+                    on_click=lambda _, x=raw_pair: page.run_task(open_asset, x),
+                )
+            )
         return ft.Container(
             content=ft.Column(items, spacing=8),
             bgcolor="#0D111A",
@@ -1039,7 +1050,7 @@ async def main(page: ft.Page):
                     if sig not in ("BUY", "SELL"):
                         continue
                     score, pct = calc_accuracy(txt)
-                    if score < 4 and pct < 82:
+                    if score < 4 or pct < 82:
                         continue
                     last_seen = radar_state["seen"].get(f"{pr}_{sig}", 0)
                     if now_t - last_seen < 300:
