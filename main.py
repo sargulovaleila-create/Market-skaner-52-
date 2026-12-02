@@ -30,7 +30,9 @@ def calc_accuracy(raw_text: str) -> tuple[int, int]:
 
 
 def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
-    candles = bundle["candles"]
+    candles = bundle.get("candles") or []
+    if not candles:
+        return cv.Canvas([], width=width, height=height)
     bb_up = bundle["bb_up"]
     bb_mid = bundle["bb_mid"]
     bb_low = bundle["bb_low"]
@@ -233,29 +235,50 @@ async def main(page: ft.Page):
                 if now < item["due"]:
                     still_pending.append(item)
                     continue
-                b = await asyncio.to_thread(engine.get_chart_bundle, item["pair"], "1m")
-                if not b or not b.get("candles"):
+                if now - item["due"] > 900:
                     continue
-                exit_price = b["candles"][-1][3]
-                entry_price = item["entry"]
-                won = (exit_price > entry_price) if item["sig"] == "BUY" else (exit_price < entry_price)
+                exit_price = None
+                pair_name = item["pair"]
+                if pair_name in po_engine.PO_OTC_PAIRS and state.get("ssid"):
+                    try:
+                        otc_asset = po_engine.PO_OTC_PAIRS[pair_name]
+                        otc_closes = await asyncio.to_thread(po_engine.fetch_po_otc_closes, otc_asset, state["ssid"], "1m")
+                        if otc_closes:
+                            exit_price = float(otc_closes[-1])
+                    except Exception:
+                        exit_price = None
+                else:
+                    b = await asyncio.to_thread(engine.get_chart_bundle, pair_name, "1m")
+                    if b and b.get("candles"):
+                        exit_price = float(b["candles"][-1][3])
+                if exit_price is None:
+                    still_pending.append(item)
+                    continue
+                entry_price = float(item["entry"])
+                is_draw = abs(exit_price - entry_price) <= 1e-12
+                won = False if is_draw else ((exit_price > entry_price) if item["sig"] == "BUY" else (exit_price < entry_price))
 
                 st_data = state["stats"]
                 bk = state["bank"]
                 stake = float(item.get("stake", 2.0))
                 payout = float(bk.get("payout_pct", 85.0)) / 100.0
-                pnl = round(stake * payout, 2) if won else round(-stake, 2)
+                pnl = 0.0 if is_draw else (round(stake * payout, 2) if won else round(-stake, 2))
                 bk["balance"] = round(max(0.0, float(bk.get("balance", 100.0)) + pnl), 2)
 
-                if won:
+                if is_draw:
+                    res_label = "⚖️ DRAW ($0.00)"
+                elif won:
                     st_data["wins"] = st_data.get("wins", 0) + 1
                     bk["loss_streak"] = 0
+                    p_rec = st_data.setdefault("pairs", {}).setdefault(item["pair"], {"w": 0, "l": 0})
+                    p_rec["w"] += 1
+                    res_label = f"✅ WIN (+${pnl})"
                 else:
                     st_data["losses"] = st_data.get("losses", 0) + 1
                     bk["loss_streak"] = int(bk.get("loss_streak", 0)) + 1
-
-                p_rec = st_data.setdefault("pairs", {}).setdefault(item["pair"], {"w": 0, "l": 0})
-                p_rec["w" if won else "l"] += 1
+                    p_rec = st_data.setdefault("pairs", {}).setdefault(item["pair"], {"w": 0, "l": 0})
+                    p_rec["l"] += 1
+                    res_label = f"❌ LOSS (-${abs(pnl)})"
 
                 hist = st_data.setdefault("history", [])
                 hist.insert(0, {
@@ -270,7 +293,6 @@ async def main(page: ft.Page):
                 del hist[40:]
 
                 changed = True
-                res_label = f"✅ WIN (+${pnl})" if won else f"❌ LOSS (-${abs(pnl)})"
                 status_txt.value = f"{item['pair']}: {res_label} | Баланс: ${bk['balance']}"
 
             state["pending"] = still_pending
