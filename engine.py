@@ -673,8 +673,8 @@ def _lead_lag_check(pair: str, sig: str, last_close: float):
     try:
         if pair in CRYPTO_MAP:
             sym = CRYPTO_MAP[pair]
-            _, _, ex_line = _get_crypto(sym, "1m")
-            nums = [float(x) for x in __import__("re").findall(r":\s*([0-9]+\.?[0-9]*)", ex_line or "")]
+            ext = _get_extra_prices(sym) or {}
+            nums = [float(v) for v in ext.values() if v]
             if len(nums) >= 3:
                 lead = nums[0]
                 avg = sum(nums[1:]) / len(nums[1:])
@@ -683,14 +683,23 @@ def _lead_lag_check(pair: str, sig: str, last_close: float):
                 if sig == "SELL" and lead <= avg * 1.0002:
                     return True, "Lead-Lag: лидер ниже рынка"
                 return False, "Lead-Lag: лидер против входа"
-        elif pair in FOREX_MAP and FOREX_MAP[pair].endswith("=X"):
-            sq = None
-            if sq and sq.get("mid"):
-                mid = float(sq["mid"])
-                if sig == "BUY" and mid >= last_close * 0.9998:
-                    return True, "Swissquote: тик вверх"
-                if sig == "SELL" and mid <= last_close * 1.0002:
-                    return True, "Swissquote: тик вниз"
+        elif pair in FOREX_MAP and len(pair) == 6 and pair.isalpha():
+            b_c, q_c = pair[:3], pair[3:]
+            h_sq = "https://" + "forex-data-feed" + chr(46) + "swissquote" + chr(46) + "com"
+            p_sq = f"/public-quotes/bboquotes/instrument/{b_c}/{q_c}"
+            sq_d = requests.get(h_sq + p_sq, timeout=2.5).json()
+            if isinstance(sq_d, list) and sq_d:
+                top_p = next(iter(sq_d)).get("spreadProfilePrices", ())
+                if top_p:
+                    p_obj = next(iter(top_p))
+                    bid, ask = float(p_obj.get("bid", 0)), float(p_obj.get("ask", 0))
+                    if bid and ask:
+                        mid = (bid + ask) / 2.0
+                        tol = abs(ask - bid) * 2.0 or (last_close * 0.0001)
+                        if sig == "BUY" and mid >= last_close - tol:
+                            return True, "Swissquote: тик вверх"
+                        if sig == "SELL" and mid <= last_close + tol:
+                            return True, "Swissquote: тик вниз"
     except Exception:
         pass
     return True, "Поток синхронизирован"
@@ -710,12 +719,13 @@ def sniper_filter(pair: str, tf: str, sig: str):
 
     bb_up = bundle["bb_up"][-1]
     bb_low = bundle["bb_low"][-1]
-    near_bb = (l <= bb_low * 1.003 or cl <= bb_low * 1.004) if sig == "BUY" else (h >= bb_up * 0.997 or cl >= bb_up * 0.996)
+    bb_tol = avg_rng * 0.65
+    near_bb = (l <= bb_low + bb_tol or cl <= bb_low + bb_tol * 1.2) if sig == "BUY" else (h >= bb_up - bb_tol or cl >= bb_up - bb_tol * 1.2)
     has_div = _detect_divergence(candles, sig)
     _, sess_msg = _session_guard(pair, True)
     _, ll_msg = _lead_lag_check(pair, sig, cl)
 
-    tags = [sess_msg, ll_msg]
+    tags = [t for t in (sess_msg, ll_msg) if t]
     if near_bb:
         tags.append("Граница BB")
     if has_div:
@@ -729,12 +739,12 @@ def sniper_filter(pair: str, tf: str, sig: str):
             return False, f"Сильный тренд вниз (ADX {adx_val})"
         if sig == "SELL" and e9_now > e21_now:
             return False, f"Сильный тренд вверх (ADX {adx_val})"
-    at_sr = (l <= sup_l * 1.0015) if sig == "BUY" else (h >= res_l * 0.9985)
+    sr_tol = avg_rng * 0.55
+    at_sr = (l <= sup_l + sr_tol) if sig == "BUY" else (h >= res_l - sr_tol)
     if at_sr:
         tags.append("Уровень S/R!")
     tags.append(f"ADX {adx_val}")
     return True, " | ".join(tags) + check_round_wall(cl)
-
 
 def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
     bundle = get_chart_bundle(pair, tf)
@@ -756,7 +766,6 @@ def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
     last_rng = max(1e-9, candles[-1][1] - candles[-1][2])
     vol_ratio = last_rng / avg_rng
 
-    # Если волатильность повышенная, увеличиваем время экспирации на 1 свечу для запаса хода
     if vol_ratio > 1.4:
         base_exp = {
             "5s": "45 секунд (9 свечей)",
@@ -766,6 +775,12 @@ def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
             "5m": "15 минут (3 свечи)",
             "15m": "45 минут (3 свечи)",
         }.get(tf, "3 минуты")
+
+    adx_val = bundle.get("adx", 20.0)
+    e9_now, e21_now = bundle["ema9"][-1], bundle["ema21"][-1]
+    against_trend = (sig == "BUY" and e9_now < e21_now) or (sig == "SELL" and e9_now > e21_now)
+    if adx_val > 28.0 and against_trend:
+        return base_exp, False, f"⛔ Без догона (сильный тренд ADX {adx_val})"
 
     has_div = _detect_divergence(candles, sig)
     if score >= 4 and vol_ratio <= 2.0:
