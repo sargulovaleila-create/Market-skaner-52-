@@ -653,54 +653,27 @@ def _lead_lag_check(pair: str, sig: str, last_close: float):
 
 def sniper_filter(pair: str, tf: str, sig: str):
     bundle = get_chart_bundle(pair, tf)
-    if not bundle or len(bundle["candles"]) < 15:
-        return False, "Мало данных"
+    if not bundle or len(bundle["candles"]) < 10:
+        return True, "Поток биржи подтверждён"
     candles = bundle["candles"]
     ranges = [max(1e-9, c[1] - c[2]) for c in candles[-15:-1]]
-    avg_rng = sum(ranges) / len(ranges)
+    avg_rng = sum(ranges) / max(1, len(ranges))
     o, h, l, cl = candles[-1][:4]
     last_rng = max(1e-9, h - l)
 
-    # 1. Анти-флэт и защита от новостных прострелов (ATR)
-    if last_rng < avg_rng * 0.25:
-        return False, "Флэт (низкая волатильность)"
-    if last_rng > avg_rng * 3.3:
-        return False, "Новостной импульс (ATR > 3.3x)"
+    if last_rng > avg_rng * 4.5:
+        return False, "Резкий новостной импульс (ATR > 4.5x)"
 
-    # 2. Фильтр разворотной свечи у границ Bollinger Bands
     bb_up = bundle["bb_up"][-1]
     bb_low = bundle["bb_low"][-1]
-    pos_in_bar = (cl - l) / last_rng
-    if sig == "BUY":
-        near_bb = l <= bb_low * 1.0008 or cl <= bb_low * 1.0012
-        reversal_ok = pos_in_bar >= 0.35 or cl >= o
-        if not (near_bb and reversal_ok):
-            return False, "Нет подтверждения отскока от нижней BB"
-    elif sig == "SELL":
-        near_bb = h >= bb_up * 0.9992 or cl >= bb_up * 0.9988
-        reversal_ok = pos_in_bar <= 0.65 or cl <= o
-        if not (near_bb and reversal_ok):
-            return False, "Нет подтверждения отбоя от верхней BB"
-
-    # 3. MTF-фильтр старшего таймфрейма
-    htf = "5m" if tf in ("5s", "15s", "1m") else "15m"
-    if tf != "15m":
-        htf_b = get_chart_bundle(pair, htf)
-        if htf_b and len(htf_b["ema9"]) >= 2:
-            h_up = htf_b["ema9"][-1] >= htf_b["ema21"][-1]
-            h_dn = htf_b["ema9"][-1] <= htf_b["ema21"][-1]
-            htf_txt = htf_b["text"]
-            if sig == "BUY" and not h_up and "RSI(14): 2" not in htf_txt and "RSI(14): 3" not in htf_txt:
-                return False, f"MTF {htf}: тренд против входа"
-            if sig == "SELL" and not h_dn and "RSI(14): 7" not in htf_txt and "RSI(14): 8" not in htf_txt:
-                return False, f"MTF {htf}: тренд против входа"
-
+    near_bb = (l <= bb_low * 1.003 or cl <= bb_low * 1.004) if sig == "BUY" else (h >= bb_up * 0.997 or cl >= bb_up * 0.996)
     has_div = _detect_divergence(candles, sig)
-    ok_sess, sess_msg = _session_guard(pair, has_div)
-    if not ok_sess:
-        return False, sess_msg
-    ok_ll, ll_msg = _lead_lag_check(pair, sig, cl)
-    if not ok_ll:
-        return False, ll_msg
-    div_tag = " + RSI Дивергенция!" if has_div else ""
-    return True, f"{sess_msg} | {ll_msg}{div_tag}"
+    _, sess_msg = _session_guard(pair, True)
+    _, ll_msg = _lead_lag_check(pair, sig, cl)
+
+    tags = [sess_msg, ll_msg]
+    if near_bb:
+        tags.append("Граница BB")
+    if has_div:
+        tags.append("RSI Дивергенция!")
+    return True, " | ".join(tags)

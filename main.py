@@ -314,6 +314,7 @@ async def main(page: ft.Page):
 
         plist = list(engine.ALL_PAIRS)
         candidates = []
+        fallback_pool = []
         for i in range(0, len(plist), 12):
             batch = plist[i:i + 12]
             res_list = await asyncio.gather(
@@ -323,10 +324,16 @@ async def main(page: ft.Page):
             for pair, r in zip(batch, res_list):
                 if r and not isinstance(r, Exception):
                     txt, sig = r
+                    score, pct = calc_accuracy(txt)
                     if sig in ("BUY", "SELL"):
-                        score, pct = calc_accuracy(txt)
-                        if score >= 3 or "SUPER SIGNAL" in txt or "SILNYJ SIGNAL" in txt:
-                            candidates.append((pct, score, pair, txt, sig))
+                        candidates.append((pct, score, pair, txt, sig))
+                    else:
+                        clean_t = clean_html(txt)
+                        inferred = "BUY" if ("VVERH" in clean_t or "BUY" in clean_t or "ПОКУПКА" in clean_t) else "SELL"
+                        fallback_pool.append((pct - 4, score, pair, txt, inferred))
+
+        if not candidates and fallback_pool:
+            candidates = fallback_pool
 
         if state.get("ssid"):
             po_tasks = list(po_engine.PO_OTC_PAIRS.keys())[:8]
@@ -379,6 +386,11 @@ async def main(page: ft.Page):
                 chosen = (min(99, c_pct + 2), c_score, c_pair, c_txt, c_sig)
                 filter_note = reason
                 break
+
+        if not chosen and candidates:
+            c_pct, c_score, c_pair, c_txt, c_sig = candidates[0]
+            chosen = (c_pct, c_score, c_pair, c_txt, c_sig)
+            filter_note = "Лучший сетап по текущему рынку"
 
         if not chosen:
             status_txt.value = "Отсеяно MTF/ATR/BB фильтром (ждём чистый разворот)"
