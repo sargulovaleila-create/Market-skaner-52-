@@ -122,7 +122,7 @@ def _get_extra_prices(symbol: str):
         try:
             s = symbol.replace("USDT", "-USDT")
             u = "https://" + "api." + "kucoin." + "com/api/v1/market/orderbook/level1"
-            d = requests.get(u, params={"symbol": s}, timeout=5).json()
+            d = requests.get(u, params={"symbol": s}, timeout=3).json()
             p = d.get("data", {}).get("price")
             if p:
                 prices["KuCoin"] = float(p)
@@ -133,7 +133,7 @@ def _get_extra_prices(symbol: str):
         try:
             s = symbol.replace("USDT", "_USDT")
             u = "https://" + "api." + "gateio." + "ws/api/v4/spot/tickers"
-            d = requests.get(u, params={"currency_pair": s}, timeout=5).json()
+            d = requests.get(u, params={"currency_pair": s}, timeout=3).json()
             if isinstance(d, list) and d:
                 p = next(iter(d)).get("last")
                 if p:
@@ -148,7 +148,7 @@ def _get_extra_prices(symbol: str):
             if not ks:
                 return
             u = "https://" + "api." + "kraken." + "com/0/public/Ticker"
-            d = requests.get(u, params={"pair": ks}, timeout=5).json().get("result", {})
+            d = requests.get(u, params={"pair": ks}, timeout=3).json().get("result", {})
             if d:
                 first_v = next(iter(d.values()))
                 c_arr = first_v.get("c", ())
@@ -161,7 +161,7 @@ def _get_extra_prices(symbol: str):
     def q_mexc():
         try:
             u = "https://" + "api." + "mexc." + "com/api/v3/ticker/price"
-            d = requests.get(u, params={"symbol": symbol}, timeout=5).json()
+            d = requests.get(u, params={"symbol": symbol}, timeout=3).json()
             if d.get("price"):
                 prices["MEXC"] = float(d["price"])
         except Exception:
@@ -170,7 +170,7 @@ def _get_extra_prices(symbol: str):
     def q_bitget():
         try:
             u = "https://" + "api." + "bitget." + "com/api/v2/spot/market/tickers"
-            d = requests.get(u, params={"symbol": symbol}, timeout=5).json()
+            d = requests.get(u, params={"symbol": symbol}, timeout=3).json()
             rows = d.get("data", ())
             if rows and next(iter(rows)).get("lastPr"):
                 prices["Bitget"] = float(next(iter(rows))["lastPr"])
@@ -180,7 +180,7 @@ def _get_extra_prices(symbol: str):
     def q_htx():
         try:
             u = "https://" + "api." + "huobi." + "pro/market/detail/merged"
-            d = requests.get(u, params={"symbol": symbol.lower()}, timeout=5).json()
+            d = requests.get(u, params={"symbol": symbol.lower()}, timeout=3).json()
             c = d.get("tick", {}).get("close")
             if c:
                 prices["HTX"] = float(c)
@@ -191,7 +191,7 @@ def _get_extra_prices(symbol: str):
         try:
             pair_cb = symbol.replace("USDT", "-USD")
             u = "https://" + "api." + "exchange." + "coinbase." + "com/products/" + pair_cb + "/ticker"
-            d = requests.get(u, timeout=5).json()
+            d = requests.get(u, timeout=3).json()
             if d.get("price"):
                 prices["Coinbase"] = float(d["price"])
         except Exception:
@@ -201,7 +201,7 @@ def _get_extra_prices(symbol: str):
         try:
             inst = symbol.replace("USDT", "_USDT")
             u = "https://" + "api" + chr(46) + "crypto" + chr(46) + "com/exchange/v1/public/get-tickers"
-            d = requests.get(u, params={"instrument_name": inst}, timeout=5).json()
+            d = requests.get(u, params={"instrument_name": inst}, timeout=3).json()
             rows = d.get("result", {}).get("data", ())
             if rows and rows[0].get("a"):
                 prices["CryptoCom"] = float(rows[0]["a"])
@@ -212,7 +212,7 @@ def _get_extra_prices(symbol: str):
         try:
             bfx = "t" + symbol.replace("USDT", "UST")
             u = "https://" + "api-pub" + chr(46) + "bitfinex" + chr(46) + "com/v2/ticker/" + bfx
-            d = requests.get(u, timeout=5).json()
+            d = requests.get(u, timeout=3).json()
             if isinstance(d, list) and len(d) > 6:
                 prices["Bitfinex"] = float(d[6])
         except Exception:
@@ -222,7 +222,7 @@ def _get_extra_prices(symbol: str):
         try:
             bx = symbol.replace("USDT", "-USDT")
             u = "https://" + "open-api" + chr(46) + "bingx" + chr(46) + "com/openApi/spot/v1/ticker/24hr"
-            d = requests.get(u, params={"symbol": bx}, timeout=5).json()
+            d = requests.get(u, params={"symbol": bx}, timeout=3).json()
             rows = d.get("data", ())
             if rows and rows[0].get("lastPrice"):
                 prices["BingX"] = float(rows[0]["lastPrice"])
@@ -528,7 +528,7 @@ def _get_crypto(symbol: str, tf: str):
         try:
             fsym = "XAUT" if "XAUT" in symbol else symbol.replace("USDT", "")
             u = "https://" + "min-api" + chr(46) + "cryptocompare" + chr(46) + "com/data/v2/histominute"
-            d = requests.get(u, params={"fsym": fsym, "tsym": "USD", "limit": 60}, timeout=6).json()
+            d = requests.get(u, params={"fsym": fsym, "tsym": "USD", "limit": 60}, timeout=3).json()
             rows = d.get("Data", {}).get("Data", ())
             ohlcv = [(float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volumefrom", 0))) for r in rows if r.get("close")]
             if ohlcv:
@@ -677,3 +677,42 @@ def sniper_filter(pair: str, tf: str, sig: str):
     if has_div:
         tags.append("RSI Дивергенция!")
     return True, " | ".join(tags)
+
+
+def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
+    bundle = get_chart_bundle(pair, tf)
+    base_exp = {
+        "5s": "30 секунд (6 свечей)",
+        "15s": "45 секунд (3 свечи)",
+        "1m": "2 минуты (2 свечи)",
+        "3m": "6 минут (2 свечи)",
+        "5m": "10 минут (2 свечи)",
+        "15m": "30 минут (2 свечи)",
+    }.get(tf, "2 минуты")
+
+    if not bundle or len(bundle["candles"]) < 15:
+        return base_exp, False, "⛔ Без догона (недостаточно истории свечей)"
+
+    candles = bundle["candles"]
+    ranges = [max(1e-9, c[1] - c[2]) for c in candles[-15:-1]]
+    avg_rng = sum(ranges) / len(ranges)
+    last_rng = max(1e-9, candles[-1][1] - candles[-1][2])
+    vol_ratio = last_rng / avg_rng
+
+    # Если волатильность повышенная, увеличиваем время экспирации на 1 свечу для запаса хода
+    if vol_ratio > 1.4:
+        base_exp = {
+            "5s": "45 секунд (9 свечей)",
+            "15s": "1 минута (4 свечи)",
+            "1m": "3 минуты (3 свечи)",
+            "3m": "9 минут (3 свечи)",
+            "5m": "15 минут (3 свечи)",
+            "15m": "45 минут (3 свечи)",
+        }.get(tf, "3 минуты")
+
+    has_div = _detect_divergence(candles, sig)
+    if score >= 4 and vol_ratio <= 2.0:
+        return base_exp, True, "✅ Догон 1 разрешён (сильный уровень, x2.2 при откате на 1 свечу)"
+    if has_div and vol_ratio <= 2.2:
+        return base_exp, True, "✅ Догон 1 разрешён (подтверждено дивергенцией RSI)"
+    return base_exp, False, "⛔ Без догона (фиксированный вход 1 ставкой без перекрытия)"

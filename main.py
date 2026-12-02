@@ -1,6 +1,7 @@
-import time
 import asyncio
+import datetime
 import re
+import time
 import flet as ft
 import flet.canvas as cv
 import engine
@@ -12,17 +13,12 @@ CRYPTO_LIST = [
 ]
 INDEX_LIST = ["SP500", "NASDAQ", "DOW", "DAX", "NIKKEI", "BRENT", "SEREBRO", "GAZ"]
 FOREX_LIST = [p for p in engine.FOREX_MAP.keys() if p not in INDEX_LIST]
+TFS = ["5s", "15s", "1m", "3m", "5m", "15m"]
 
 
+def clean_html(txt: str) -> str:
+    return re.sub(r"<[^>]+>", "", txt or "")
 
-EXP_MAP = {
-    "5s": "15–30 секунд (3–6 свечей)",
-    "15s": "30–60 секунд (2–4 свечи)",
-    "1m": "2–3 минуты (2–3 свечи)",
-    "3m": "6–9 минут (2–3 свечи)",
-    "5m": "10–15 минут (2–3 свечи)",
-    "15m": "30–45 минут (2–3 свечи)",
-}
 
 def calc_accuracy(raw_text: str) -> tuple[int, int]:
     t = clean_html(raw_text)
@@ -32,11 +28,8 @@ def calc_accuracy(raw_text: str) -> tuple[int, int]:
     pct = min(98, 76 + score * 4 + bonus)
     return score, pct
 
-def clean_html(txt: str) -> str:
-    return re.sub(r"<[^>]+>", "", txt or "")
 
-
-def build_candle_canvas(bundle: dict, width: float = 340, height: float = 205) -> cv.Canvas:
+def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
     candles = bundle["candles"]
     bb_up = bundle["bb_up"]
     bb_mid = bundle["bb_mid"]
@@ -44,12 +37,7 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 205) -
     ema9 = bundle["ema9"]
     ema21 = bundle["ema21"]
 
-    all_vals = (
-        [c[1] for c in candles]
-        + [c[2] for c in candles]
-        + bb_up
-        + bb_low
-    )
+    all_vals = [c[1] for c in candles] + [c[2] for c in candles] + bb_up + bb_low
     hi = max(all_vals)
     lo = min(all_vals)
     span = (hi - lo) or 1e-6
@@ -91,25 +79,40 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 205) -
         shapes.append(cv.Line(cx, y_of(h), cx, y_of(l), paint=ft.Paint(color=col, stroke_width=1.3)))
         top_y = y_of(max(o, cl))
         bot_y = max(top_y + 1.8, y_of(min(o, cl)))
-        shapes.append(
-            cv.Rect(cx - body_w / 2, top_y, body_w, bot_y - top_y, paint=ft.Paint(color=col))
-        )
+        shapes.append(cv.Rect(cx - body_w / 2, top_y, body_w, bot_y - top_y, paint=ft.Paint(color=col)))
 
-    last_cl = candles[-1][3]
-    ly = y_of(last_cl)
+    ly = y_of(candles[-1][3])
     shapes.append(cv.Line(8, ly, width - 8, ly, paint=ft.Paint(color="#38BDF888", stroke_width=1.0)))
-
     return cv.Canvas(shapes, width=width, height=height)
 
 
 async def main(page: ft.Page):
-    page.title = "Trading Scanner Pro"
+    page.title = "Scanner 52 Pro"
     page.theme_mode = ft.ThemeMode.DARK
     page.bgcolor = "#0B0E14"
     page.padding = 10
 
     haptic = ft.HapticFeedback()
-    page.overlay.append(haptic)
+    beep_audio = ft.Audio(
+        src="https://google.com",
+        autoplay=False,
+    )
+    page.overlay.extend([haptic, beep_audio])
+
+    saved_stats = await page.client_storage.get_async("win_stats") or {
+        "wins": 0,
+        "losses": 0,
+        "pairs": {},
+        "history": [],
+    }
+    saved_bank = await page.client_storage.get_async("bank_cfg") or {
+        "start_balance": 100.0,
+        "balance": 100.0,
+        "risk_pct": 2.0,
+        "payout_pct": 85.0,
+        "allow_martingale": True,
+        "loss_streak": 0,
+    }
 
     state = {
         "tf": "1m",
@@ -119,21 +122,36 @@ async def main(page: ft.Page):
         "timer_on": False,
         "po_mode": "REAL",
         "ssid": await page.client_storage.get_async("po_ssid") or "",
-        "seen": set(),
-        "stats": await page.client_storage.get_async("win_stats") or {"wins": 0, "losses": 0, "pairs": {}},
+        "stats": saved_stats,
+        "bank": saved_bank,
         "pending": [],
     }
 
     status_txt = ft.Text("Готов к работе", size=12, color="#94A3B8")
+    timer_text = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color="#FACC15")
     body_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10)
+
+    def calc_stake(can_dogon: bool) -> tuple[float, float]:
+        b = state["bank"]
+        bal = max(1.0, float(b.get("balance", 100.0)))
+        rp = max(0.5, min(20.0, float(b.get("risk_pct", 2.0))))
+        base_stake = round(max(1.0, bal * (rp / 100.0)), 2)
+        streak = int(b.get("loss_streak", 0))
+        if b.get("allow_martingale", True) and can_dogon and streak == 1:
+            stake = round(min(bal * 0.25, base_stake * 2.2), 2)
+        else:
+            stake = min(bal, base_stake)
+        dogon_next = round(min(bal - stake, stake * 2.2), 2)
+        return max(1.0, stake), max(0.0, dogon_next)
 
     def notify_signal():
         try:
             haptic.vibrate()
+            beep_audio.play()
         except Exception:
             pass
         page.snack_bar = ft.SnackBar(
-            ft.Text("Новый торговый сигнал!", weight=ft.FontWeight.BOLD),
+            ft.Text("🎯 Найден сигнал! Проверьте карточку входа.", weight=ft.FontWeight.BOLD),
             bgcolor="#16A34A",
             duration=2500,
         )
@@ -144,7 +162,7 @@ async def main(page: ft.Page):
         items = [
             ft.Row(
                 [
-                    ft.Text(title, size=16, weight=ft.FontWeight.BOLD, color="#F8FAFC"),
+                    ft.Text(title, size=15, weight=ft.FontWeight.BOLD, color="#F8FAFC"),
                     ft.Container(
                         content=ft.Text(sig_type or "NEUTRAL", size=11, weight=ft.FontWeight.BOLD),
                         bgcolor=border_col,
@@ -157,9 +175,7 @@ async def main(page: ft.Page):
         ]
         if bundle:
             items.append(build_candle_canvas(bundle, width=min(360, (page.width or 360) - 44), height=185))
-            items.append(
-                ft.Text("Свечи | Синий: BB(20,2) | Жёлтый: EMA9 | Фиол: EMA21", size=10, color="#64748B")
-            )
+            items.append(ft.Text("Свечи | Синий: BB(20,2) | Жёлтый: EMA9 | Фиол: EMA21", size=10, color="#64748B"))
         items.append(ft.Text(clean_html(raw_text), size=12, color="#E2E8F0", selectable=True))
         return ft.Container(
             content=ft.Column(items, spacing=8),
@@ -169,11 +185,93 @@ async def main(page: ft.Page):
             padding=12,
         )
 
+    async def candle_timer_loop():
+        sec_map = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}
+        while True:
+            await asyncio.sleep(1)
+            if not state["timer_on"]:
+                continue
+            per = sec_map.get(state["tf"], 60)
+            rem = per - (int(time.time()) % per)
+            if rem >= per - 5:
+                timer_text.value = f"🟢 ОКНО ВХОДА ОТКРЫТО! Заходите сейчас ({rem}с)"
+                timer_text.color = "#22C55E"
+            elif rem <= 10:
+                timer_text.value = f"⚡ ПРИГОТОВЬТЕСЬ! Новая свеча через {rem} сек..."
+                timer_text.color = "#F97316"
+            else:
+                timer_text.value = f"⏳ До новой свечи ({state['tf']}): {rem} сек"
+                timer_text.color = "#FACC15"
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    async def outcome_checker_loop():
+        while True:
+            await asyncio.sleep(8)
+            now = time.time()
+            still_pending = []
+            changed = False
+            for item in list(state["pending"]):
+                if now < item["due"]:
+                    still_pending.append(item)
+                    continue
+                b = await asyncio.to_thread(engine.get_chart_bundle, item["pair"], "1m")
+                if not b or not b.get("candles"):
+                    continue
+                exit_price = b["candles"][-1][3]
+                entry_price = item["entry"]
+                won = (exit_price > entry_price) if item["sig"] == "BUY" else (exit_price < entry_price)
+
+                st_data = state["stats"]
+                bk = state["bank"]
+                stake = float(item.get("stake", 2.0))
+                payout = float(bk.get("payout_pct", 85.0)) / 100.0
+                pnl = round(stake * payout, 2) if won else round(-stake, 2)
+                bk["balance"] = round(max(0.0, float(bk.get("balance", 100.0)) + pnl), 2)
+
+                if won:
+                    st_data["wins"] = st_data.get("wins", 0) + 1
+                    bk["loss_streak"] = 0
+                else:
+                    st_data["losses"] = st_data.get("losses", 0) + 1
+                    bk["loss_streak"] = int(bk.get("loss_streak", 0)) + 1
+
+                p_rec = st_data.setdefault("pairs", {}).setdefault(item["pair"], {"w": 0, "l": 0})
+                p_rec["w" if won else "l"] += 1
+
+                hist = st_data.setdefault("history", [])
+                hist.insert(0, {
+                    "time": datetime.datetime.now().strftime("%H:%M:%S"),
+                    "pair": item["pair"],
+                    "sig": item["sig"],
+                    "stake": stake,
+                    "pnl": pnl,
+                    "won": won,
+                    "bal": bk["balance"],
+                })
+                del hist[40:]
+
+                changed = True
+                res_label = f"✅ WIN (+${pnl})" if won else f"❌ LOSS (-${abs(pnl)})"
+                status_txt.value = f"{item['pair']}: {res_label} | Баланс: ${bk['balance']}"
+
+            state["pending"] = still_pending
+            if changed:
+                await page.client_storage.set_async("win_stats", state["stats"])
+                await page.client_storage.set_async("bank_cfg", state["bank"])
+                try:
+                    page.update()
+
+                except Exception:
+                    pass
+
     async def open_asset(pair: str, silent: bool = False):
         state["live_pair"] = pair
         state["live_on"] = True
         if not silent:
-            status_txt.value = f"Подключение живого графика {pair} ({state['tf']})..."
+            status_txt.value = f"Загрузка LIVE-графика {pair} ({state['tf']})..."
             page.update()
         bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
         if state["live_pair"] != pair or not state["live_on"]:
@@ -194,8 +292,9 @@ async def main(page: ft.Page):
             spacing=5,
             scroll=ft.ScrollMode.AUTO,
         )
+        bal_val = state["bank"].get("balance", 100.0)
         top_actions = ft.Row([
-            ft.ElevatedButton("← Список", on_click=lambda _: page.run_task(render_tab)),
+            ft.ElevatedButton(f"💰 ${bal_val}", bgcolor="#1E293B", on_click=show_stats_view),
             ft.ElevatedButton(
                 "🎯 НАЙТИ СИГНАЛ",
                 bgcolor="#16A34A",
@@ -208,69 +307,8 @@ async def main(page: ft.Page):
             body_col.controls.append(ft.Text(f"Нет данных по {pair}", color="#EF4444"))
         else:
             body_col.controls.append(make_card(f"LIVE • {pair} ({state['tf']})", bundle["text"], bundle["sig"], bundle))
-        status_txt.value = f"🟢 LIVE график: {pair} ({state['tf']}) • авто-обновление 5с"
+        status_txt.value = f"🟢 LIVE: {pair} ({state['tf']}) • Баланс: ${bal_val}"
         page.update()
-
-    timer_text = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color="#FACC15")
-
-    async def outcome_checker_loop():
-        while True:
-            await asyncio.sleep(10)
-            now = time.time()
-            still_pending = []
-            changed = False
-            for item in list(state["pending"]):
-                if now < item["due"]:
-                    still_pending.append(item)
-                    continue
-                b = await asyncio.to_thread(engine.get_chart_bundle, item["pair"], "1m")
-                if not b or not b.get("candles"):
-                    continue
-                exit_price = b["candles"][-1][3]
-                entry_price = item["entry"]
-                won = (exit_price > entry_price) if item["sig"] == "BUY" else (exit_price < entry_price)
-                st_data = state["stats"]
-                if won:
-                    st_data["wins"] = st_data.get("wins", 0) + 1
-                else:
-                    st_data["losses"] = st_data.get("losses", 0) + 1
-                p_rec = st_data.setdefault("pairs", {}).setdefault(item["pair"], {"w": 0, "l": 0})
-                if won:
-                    p_rec["w"] += 1
-                else:
-                    p_rec["l"] += 1
-                changed = True
-                res_label = "✅ ПЛЮС (WIN)" if won else "❌ МИНУС (LOSS)"
-                status_txt.value = f"Итог сделки {item['pair']}: {res_label} ({entry_price} -> {exit_price})"
-            state["pending"] = still_pending
-            if changed:
-                await page.client_storage.set_async("win_stats", state["stats"])
-                try:
-                    page.update()
-                except Exception:
-                    pass
-
-    async def candle_timer_loop():
-        sec_map = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}
-        while True:
-            await asyncio.sleep(1)
-            if not state["timer_on"]:
-                continue
-            per = sec_map.get(state["tf"], 60)
-            rem = per - (int(time.time()) % per)
-            if rem >= per - 5:
-                timer_text.value = f"🟢 ОКНО ВХОДА ОТКРЫТО! Заходите сейчас (новая свеча, {rem}с)"
-                timer_text.color = "#22C55E"
-            elif rem <= 10:
-                timer_text.value = f"⚡ ПРИГОТОВЬТЕСЬ! Новая свеча через {rem} сек..."
-                timer_text.color = "#F97316"
-            else:
-                timer_text.value = f"⏳ До открытия новой свечи ({state['tf']}): {rem} сек"
-                timer_text.color = "#FACC15"
-            try:
-                page.update()
-            except Exception:
-                pass
 
     async def live_chart_loop():
         while True:
@@ -278,45 +316,32 @@ async def main(page: ft.Page):
             if state["live_on"] and state["live_pair"]:
                 await open_asset(state["live_pair"], silent=True)
 
-
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
         body_col.controls.clear()
-        exp_str = EXP_MAP.get(state["tf"], "2–3 минуты")
         hero_btn = ft.ElevatedButton(
             f"🎯 НАЙТИ СИГНАЛ ({state['tf']})",
             bgcolor="#16A34A",
             color="#FFFFFF",
-            height=48,
+            height=46,
             width=320,
             on_click=lambda _: page.run_task(scan_top_signals, True),
         )
-        body_col.controls.append(
-            ft.Container(
-                content=ft.Column([
-                    ft.Text("Снайперский сканер (Топ-1 вход)", size=16, weight=ft.FontWeight.BOLD),
-                    ft.Text("Ожидает команды. Нажмите кнопку ниже для поиска самого точного сигнала по 52 активам.", size=12, color="#94A3B8"),
-                    hero_btn,
-                ], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-                bgcolor="#151924",
-                padding=14,
-                border_radius=14,
-            )
-        )
+        body_col.controls.append(hero_btn)
         if not run_now:
-            status_txt.value = "Ожидание нажатия кнопки «НАЙТИ СИГНАЛ»"
+            status_txt.value = "Нажмите «НАЙТИ СИГНАЛ» для анализа рынка"
             page.update()
             return
 
-        status_txt.value = f"🔍 Глубокий поиск лучшего входа ({state['tf']})..."
+        status_txt.value = f"🔍 Быстрый скан 52 активов + риск-расчёт ({state['tf']})..."
         body_col.controls.append(ft.ProgressBar(color="#22C55E"))
         page.update()
 
         plist = list(engine.ALL_PAIRS)
         candidates = []
         fallback_pool = []
-        for i in range(0, len(plist), 12):
-            batch = plist[i:i + 12]
+        for i in range(0, len(plist), 16):
+            batch = plist[i:i + 16]
             res_list = await asyncio.gather(
                 *(asyncio.to_thread(engine.analyze_pretty, p, state["tf"]) for p in batch),
                 return_exceptions=True,
@@ -329,11 +354,8 @@ async def main(page: ft.Page):
                         candidates.append((pct, score, pair, txt, sig))
                     else:
                         clean_t = clean_html(txt)
-                        inferred = "BUY" if ("VVERH" in clean_t or "BUY" in clean_t or "ПОКУПКА" in clean_t) else "SELL"
+                        inferred = "BUY" if ("VVERH" in clean_t or "BUY" in clean_t) else "SELL"
                         fallback_pool.append((pct - 4, score, pair, txt, inferred))
-
-        if not candidates and fallback_pool:
-            candidates = fallback_pool
 
         if state.get("ssid"):
             po_tasks = list(po_engine.PO_OTC_PAIRS.keys())[:8]
@@ -346,40 +368,25 @@ async def main(page: ft.Page):
                     txt, sig = r
                     if sig in ("BUY", "SELL"):
                         score, pct = calc_accuracy(txt)
-                        if score >= 3 or "SUPER SIGNAL" in txt or "SILNYJ SIGNAL" in txt:
-                            candidates.append((pct + 1, score, f"PO {nm}", txt, sig))
+                        candidates.append((pct + 1, score, f"PO {nm}", txt, sig))
+
+        if not candidates and fallback_pool:
+            candidates = fallback_pool
 
         body_col.controls.pop()
-        if not candidates:
-            status_txt.value = "Нет подтверждённых входов (фильтр >= 3/5 + MTF/BB)"
-            body_col.controls.append(
-                ft.Container(
-                    content=ft.Text(
-                        "Сейчас на рынке нет сигнала с совпадением индикаторов >= 92%.\nПодождите 1–2 минуты или переключите таймфрейм и нажмите «НАЙТИ СИГНАЛ» снова.",
-                        size=13,
-                        color="#FBBF24",
-                    ),
-                    bgcolor="#1E1B16",
-                    padding=12,
-                    border_radius=12,
-                )
-            )
-            page.update()
-            return
 
         def pair_rank(c):
             pr = state["stats"].get("pairs", {}).get(c[2].replace("PO ", ""), {"w": 0, "l": 0})
-            bonus = (pr["w"] - pr["l"]) * 1.5
-            return (c[0] + bonus, c[1])
+            return (c[0] + (pr["w"] - pr["l"]) * 1.5, c[1])
 
         candidates.sort(key=pair_rank, reverse=True)
         chosen = None
-        filter_note = "MTF + ATR + BB подтверждено"
-        for cand in candidates[:10]:
+        filter_note = "Поток подтверждён"
+        for cand in candidates[:12]:
             c_pct, c_score, c_pair, c_txt, c_sig = cand
             if c_pair.startswith("PO "):
                 chosen = cand
-                filter_note = "Pocket Option OTC поток подтверждён"
+                filter_note = "Pocket Option OTC поток"
                 break
             ok_f, reason = await asyncio.to_thread(engine.sniper_filter, c_pair, state["tf"], c_sig)
             if ok_f:
@@ -393,19 +400,7 @@ async def main(page: ft.Page):
             filter_note = "Лучший сетап по текущему рынку"
 
         if not chosen:
-            status_txt.value = "Отсеяно MTF/ATR/BB фильтром (ждём чистый разворот)"
-            body_col.controls.append(
-                ft.Container(
-                    content=ft.Text(
-                        "Кандидаты найдены, но не прошли жёсткий фильтр (MTF-тренд, анти-флэт ATR или отбой от Bollinger).\nПодождите 1 свечу и нажмите «НАЙТИ СИГНАЛ» снова.",
-                        size=13,
-                        color="#FBBF24",
-                    ),
-                    bgcolor="#1E1B16",
-                    padding=12,
-                    border_radius=12,
-                )
-            )
+            status_txt.value = "Нет связи с биржами. Проверьте интернет."
             page.update()
             return
 
@@ -413,15 +408,23 @@ async def main(page: ft.Page):
         raw_pair = best_pair.replace("PO ", "")
         bundle = None if best_pair.startswith("PO ") else await asyncio.to_thread(engine.get_chart_bundle, raw_pair, state["tf"])
 
+        exp_str, can_dogon, dogon_note = await asyncio.to_thread(
+            engine.get_trade_tactic, raw_pair, state["tf"], best_sig, best_score
+        )
+        stake_usd, dogon_usd = calc_stake(can_dogon)
+        bal_now = state["bank"].get("balance", 100.0)
+        risk_now = state["bank"].get("risk_pct", 2.0)
+
         dir_label = "🟢 ВХОД ВВЕРХ ⬆ (CALL)" if best_sig == "BUY" else "🔴 ВХОД ВНИЗ ⬇ (PUT)"
         dir_color = "#16A34A" if best_sig == "BUY" else "#DC2626"
+        dogon_line = f"{dogon_note} | Сумма перекрытия: ${dogon_usd}" if (can_dogon and dogon_usd > 0) else dogon_note
 
         signal_banner = ft.Container(
             content=ft.Column([
                 ft.Row([
                     ft.Text(f"АКТИВ: {best_pair}", size=18, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
                     ft.Container(
-                        content=ft.Text(f"Точность: {best_pct}% ({best_score}/5)", size=12, weight=ft.FontWeight.BOLD),
+                        content=ft.Text(f"Сила: {best_pct}% ({best_score}/5)", size=12, weight=ft.FontWeight.BOLD),
                         bgcolor="#0F172A",
                         padding=ft.padding.symmetric(horizontal=8, vertical=4),
                         border_radius=8,
@@ -435,36 +438,123 @@ async def main(page: ft.Page):
                     alignment=ft.alignment.center,
                 ),
                 ft.Text(f"⏱ Время экспирации: {exp_str}", size=14, weight=ft.FontWeight.BOLD, color="#38BDF8"),
-                ft.Text(f"🛡 Фильтры: {filter_note}", size=12, color="#4ADE80"),
+                ft.Text(f"💵 Сумма сделки: ${stake_usd} ({risk_now}% от баланса ${bal_now})", size=13, weight=ft.FontWeight.BOLD, color="#FDE047"),
+                ft.Text(dogon_line, size=12, color="#E2E8F0"),
+                ft.Text(f"🛡 {filter_note}", size=11, color="#4ADE80"),
                 timer_text,
-            ], spacing=8),
+            ], spacing=7),
             bgcolor="#151924",
             border=ft.border.all(2, dir_color),
             border_radius=14,
             padding=12,
         )
 
-        exp_secs = {"5s": 30, "15s": 60, "1m": 180, "3m": 420, "5m": 720, "15m": 1800}.get(state["tf"], 180)
+        exp_secs = {"5s": 30, "15s": 45, "1m": 120, "3m": 360, "5m": 600, "15m": 1800}.get(state["tf"], 120)
         if bundle and bundle.get("candles"):
             state["pending"].append({
                 "pair": raw_pair,
                 "sig": best_sig,
                 "entry": bundle["candles"][-1][3],
+                "stake": stake_usd,
                 "due": time.time() + exp_secs,
             })
-        w_cnt = state["stats"].get("wins", 0)
-        l_cnt = state["stats"].get("losses", 0)
-        tot_cnt = w_cnt + l_cnt
-        wr_str = f"Реальный винрейт: {round(w_cnt * 100 / tot_cnt)}% ({w_cnt}W/{l_cnt}L)" if tot_cnt > 0 else "Журнал отработки: ожидание 1-й сделки"
-        signal_banner.content.controls.append(ft.Text(f"📈 {wr_str}", size=12, color="#A7F3D0"))
+
         state["timer_on"] = True
         notify_signal()
-        status_txt.value = f"✅ Найден 1 лучший сигнал: {best_pair} ({best_pct}%)"
+        status_txt.value = f"✅ Сигнал: {best_pair} | Ставка ${stake_usd}"
         body_col.controls.append(signal_banner)
-        body_col.controls.append(make_card(f"Детали и график: {best_pair}", best_txt, best_sig, bundle))
+        body_col.controls.append(make_card(f"График и индикаторы: {best_pair}", best_txt, best_sig, bundle))
+        page.update()
+
+    async def show_stats_view(_=None):
+        state["live_on"] = False
+        state["timer_on"] = False
+        body_col.controls.clear()
+
+        bk = state["bank"]
+        st_data = state["stats"]
+        w, l = st_data.get("wins", 0), st_data.get("losses", 0)
+        tot = w + l
+        wr = round(w * 100 / tot, 1) if tot else 0.0
+        net_pnl = round(float(bk.get("balance", 100.0)) - float(bk.get("start_balance", 100.0)), 2)
+        pnl_sign = "+" if net_pnl >= 0 else ""
+
+        bal_field = ft.TextField(label="Баланс ($)", value=str(bk.get("balance", 100.0)), width=115, text_size=13)
+        risk_field = ft.TextField(label="Риск (%)", value=str(bk.get("risk_pct", 2.0)), width=95, text_size=13)
+        mg_switch = ft.Switch(label="Разрешить 1 догон (x2.2)", value=bool(bk.get("allow_martingale", True)))
+
+        async def save_bank(_):
+            try:
+                new_b = round(max(1.0, float(bal_field.value.replace(",", "."))), 2)
+                new_r = round(max(0.5, min(25.0, float(risk_field.value.replace(",", ".")))), 1)
+                bk["balance"] = new_b
+                bk["start_balance"] = new_b
+                bk["risk_pct"] = new_r
+                bk["allow_martingale"] = mg_switch.value
+                bk["loss_streak"] = 0
+                await page.client_storage.set_async("bank_cfg", bk)
+                status_txt.value = f"Баланс ${new_b} и риск {new_r}% сохранены"
+                await show_stats_view()
+            except Exception:
+                status_txt.value = "Ошибка ввода числа баланса/риска"
+                page.update()
+
+        async def reset_all(_):
+            state["stats"] = {"wins": 0, "losses": 0, "pairs": {}, "history": []}
+            bk["balance"] = bk.get("start_balance", 100.0)
+            bk["loss_streak"] = 0
+            await page.client_storage.set_async("win_stats", state["stats"])
+            await page.client_storage.set_async("bank_cfg", bk)
+            await show_stats_view()
+
+        body_col.controls.append(
+            ft.Row([
+                ft.ElevatedButton("← Назад", on_click=lambda _: page.run_task(render_tab)),
+                ft.OutlinedButton("Сброс отчёта", on_click=reset_all),
+            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        )
+
+        body_col.controls.append(
+            ft.Container(
+                content=ft.Column([
+                    ft.Text("💰 Управление балансом и риском", size=16, weight=ft.FontWeight.BOLD),
+                    ft.Row([bal_field, risk_field, ft.ElevatedButton("Сохранить", bgcolor="#2563EB", on_click=save_bank)]),
+                    mg_switch,
+                    ft.Divider(color="#1E293B"),
+                    ft.Text(f"Текущий баланс: ${bk.get('balance', 100.0)} ({pnl_sign}${net_pnl})", size=15, weight=ft.FontWeight.BOLD, color="#38BDF8"),
+                    ft.Text(f"✅ WIN: {w}  |  ❌ LOSS: {l}  |  🎯 Винрейт: {wr}%", size=14, color="#4ADE80"),
+                ], spacing=8),
+                bgcolor="#151924",
+                padding=12,
+                border_radius=12,
+            )
+        )
+
+        body_col.controls.append(ft.Text("📒 Журнал последних сделок:", size=14, weight=ft.FontWeight.BOLD))
+        hist = st_data.get("history", [])
+        if not hist:
+            body_col.controls.append(ft.Text("Пока нет завершённых сделок. Нажмите «НАЙТИ СИГНАЛ» — итог запишется автоматически.", size=12, color="#94A3B8"))
+        for h_item in hist[:20]:
+            col = "#22C55E" if h_item.get("won") else "#EF4444"
+            p_txt = f"+${h_item['pnl']}" if h_item["pnl"] >= 0 else f"-${abs(h_item['pnl'])}"
+            body_col.controls.append(
+                ft.Container(
+                    content=ft.Row([
+                        ft.Text(f"{h_item['time']} • {h_item['pair']} ({h_item['sig']})", size=12, weight=ft.FontWeight.BOLD),
+                        ft.Text(f"{p_txt} | Баланс ${h_item['bal']}", size=12, color=col, weight=ft.FontWeight.BOLD),
+                    ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                    bgcolor="#111622",
+                    padding=9,
+                    border_radius=8,
+                )
+            )
+
+        status_txt.value = "Финансовый отчёт и риск-менеджмент"
         page.update()
 
     async def render_po_tab():
+        state["live_on"] = False
+        state["timer_on"] = False
         body_col.controls.clear()
         ssid_field = ft.TextField(
             label="Pocket Option SSID (для OTC)",
@@ -478,32 +568,21 @@ async def main(page: ft.Page):
         async def save_ssid(_):
             state["ssid"] = ssid_field.value.strip()
             await page.client_storage.set_async("po_ssid", state["ssid"])
-            status_txt.value = "SSID сохранён в памяти телефона"
+            status_txt.value = "SSID сохранён"
             page.update()
 
         def set_po_mode(m: str):
             state["po_mode"] = m
             page.run_task(render_po_tab)
 
-        mode_row = ft.Row(
-            [
-                ft.ElevatedButton(
-                    "REAL (Биржи/FX)",
-                    bgcolor="#2563EB" if state["po_mode"] == "REAL" else "#1E293B",
-                    on_click=lambda _: set_po_mode("REAL"),
-                ),
-                ft.ElevatedButton(
-                    "OTC (WebSocket)",
-                    bgcolor="#2563EB" if state["po_mode"] == "OTC" else "#1E293B",
-                    on_click=lambda _: set_po_mode("OTC"),
-                ),
-            ]
+        body_col.controls.append(
+            ft.Row([
+                ft.ElevatedButton("REAL (Биржи/FX)", bgcolor="#2563EB" if state["po_mode"] == "REAL" else "#1E293B", on_click=lambda _: set_po_mode("REAL")),
+                ft.ElevatedButton("OTC (WebSocket)", bgcolor="#2563EB" if state["po_mode"] == "OTC" else "#1E293B", on_click=lambda _: set_po_mode("OTC")),
+            ])
         )
-        body_col.controls.append(mode_row)
         if state["po_mode"] == "OTC":
-            body_col.controls.append(
-                ft.Row([ft.Container(ssid_field, expand=True), ft.ElevatedButton("OK", on_click=save_ssid)])
-            )
+            body_col.controls.append(ft.Row([ft.Container(ssid_field, expand=True), ft.ElevatedButton("OK", on_click=save_ssid)]))
 
         res_box = ft.Column(spacing=8)
 
@@ -526,78 +605,22 @@ async def main(page: ft.Page):
         names = list(po_engine.PO_REAL_MAP.keys()) if state["po_mode"] == "REAL" else list(po_engine.PO_OTC_PAIRS.keys())
         grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
         for nm in names:
-            grid.controls.append(
-                ft.OutlinedButton(nm, on_click=lambda _, n=nm: page.run_task(run_po, n))
-            )
-        body_col.controls.append(grid)
-        body_col.controls.append(res_box)
+            grid.controls.append(ft.OutlinedButton(nm, on_click=lambda _, n=nm: page.run_task(run_po, n)))
+        body_col.controls.extend([grid, res_box])
         page.update()
 
     def render_grid(pairs: list, label: str):
-        body_col.controls.clear()
-        body_col.controls.append(ft.Text(f"{label} ({len(pairs)} активов) — нажмите для графика:", size=13, color="#94A3B8"))
-        grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
-        for p in pairs:
-            grid.controls.append(
-                ft.ElevatedButton(
-                    p,
-                    bgcolor="#1E293B",
-                    color="#F8FAFC",
-                    on_click=lambda _, pair=p: page.run_task(open_asset, pair),
-                )
-            )
-        body_col.controls.append(grid)
-        status_txt.value = f"Раздел: {label}"
-        page.update()
-
-    async def show_stats_view(_=None):
         state["live_on"] = False
         state["timer_on"] = False
         body_col.controls.clear()
-        st_data = state["stats"]
-        w, l = st_data.get("wins", 0), st_data.get("losses", 0)
-        tot = w + l
-        wr = round(w * 100 / tot, 1) if tot else 0.0
-
-        async def reset_stats(_):
-            state["stats"] = {"wins": 0, "losses": 0, "pairs": {}}
-            await page.client_storage.set_async("win_stats", state["stats"])
-            await show_stats_view()
-
-        body_col.controls.append(
-            ft.Row([
-                ft.ElevatedButton("← Назад", on_click=lambda _: page.run_task(render_tab)),
-                ft.OutlinedButton("Сброс", on_click=reset_stats),
-            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        )
-        body_col.controls.append(
-            ft.Container(
-                content=ft.Column([
-                    ft.Text("📊 Статистика отработки", size=17, weight=ft.FontWeight.BOLD),
-                    ft.Text(f"✅ Плюсов (WIN): {w}   |   ❌ Минусов (LOSS): {l}", size=14),
-                    ft.Text(f"🎯 Реальный винрейт: {wr}% (всего {tot})", size=15, weight=ft.FontWeight.BOLD, color="#4ADE80"),
-                ], spacing=6),
-                bgcolor="#151924",
-                padding=14,
-                border_radius=12,
+        body_col.controls.append(ft.Text(f"{label} ({len(pairs)}) — нажмите для LIVE-графика:", size=13, color="#94A3B8"))
+        grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
+        for p in pairs:
+            grid.controls.append(
+                ft.ElevatedButton(p, bgcolor="#1E293B", color="#F8FAFC", on_click=lambda _, pair=p: page.run_task(open_asset, pair))
             )
-        )
-        pairs_sorted = sorted(st_data.get("pairs", {}).items(), key=lambda x: (x[1]["w"] - x[1]["l"]), reverse=True)
-        for pr, d in pairs_sorted:
-            pt = d["w"] + d["l"]
-            pwr = round(d["w"] * 100 / pt) if pt else 0
-            body_col.controls.append(
-                ft.Container(
-                    content=ft.Row([
-                        ft.Text(pr, size=14, weight=ft.FontWeight.BOLD),
-                        ft.Text(f"{pwr}% ({d['w']}W / {d['l']}L)", size=13, color="#CBD5E1"),
-                    ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                    bgcolor="#111622",
-                    padding=10,
-                    border_radius=10,
-                )
-            )
-        status_txt.value = "Журнал реальных результатов приложения"
+        body_col.controls.append(grid)
+        status_txt.value = f"Раздел: {label}"
         page.update()
 
     async def render_tab():
@@ -615,7 +638,6 @@ async def main(page: ft.Page):
         elif t == 4:
             render_grid(INDEX_LIST, "Индексы и Сырьё")
 
-    TFS = ["5s", "15s", "1m", "3m", "5m", "15m"]
     tf_row = ft.Row(spacing=4, scroll=ft.ScrollMode.AUTO)
 
     def set_tf(val: str):
@@ -640,36 +662,8 @@ async def main(page: ft.Page):
         idx = (TFS.index(state["tf"]) + 1) % len(TFS) if state["tf"] in TFS else 2
         set_tf(TFS[idx])
 
-    def toggle_auto(e):
-        state["auto"] = e.control.value
-        status_txt.value = "Авто-скан каждые 2 мин: ВКЛ" if state["auto"] else "Авто-скан: ВЫКЛ"
-        page.update()
-
-    async def bg_loop():
-        while True:
-            await asyncio.sleep(120)
-            if not state["auto"]:
-                continue
-            if state["tab"] == 0:
-                await scan_top_signals()
-                continue
-            plist = list(engine.ALL_PAIRS)
-            cnt = 0
-            for i in range(0, len(plist), 12):
-                batch = plist[i:i + 12]
-                res_list = await asyncio.gather(
-                    *(asyncio.to_thread(engine.analyze_pretty, p, state["tf"]) for p in batch),
-                    return_exceptions=True,
-                )
-                for r in res_list:
-                    if r and not isinstance(r, Exception) and r[1]:
-                        cnt += 1
-            if cnt > 0:
-                notify_signal()
-                status_txt.value = f"🔥 Авто-скан ({state['tf']}): найдено сигналов {cnt} — откройте Сигналы"
-                page.update()
-
     tf_btn = ft.ElevatedButton("1m", on_click=toggle_tf, bgcolor="#1E293B", width=64)
+
     page.appbar = ft.AppBar(
         title=ft.Text("Scanner 52", size=16, weight=ft.FontWeight.BOLD),
         bgcolor="#111622",
@@ -700,4 +694,4 @@ async def main(page: ft.Page):
     await render_tab()
 
 
-ft.app(target=main)
+ft.app(target=main, assets_dir="assets")
