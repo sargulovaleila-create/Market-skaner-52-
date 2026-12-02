@@ -383,7 +383,7 @@ async def main(page: ft.Page):
                 except Exception:
                     pass
 
-    rt_refs = {"bundle": None, "canvas": None, "ind_box": None, "pair": None, "tf": None, "last_p": None, "ws": None}
+    rt_refs = {"bundle": None, "canvas": None, "ind_box": None, "pair": None, "tf": None, "last_p": None, "ws": None, "last_draw": 0.0}
 
     def _apply_live_tick(new_price: float):
         b = rt_refs.get("bundle")
@@ -442,7 +442,13 @@ async def main(page: ft.Page):
         if not silent:
             status_txt.value = f"Подключение REAL-TIME потока {pair} ({state['tf']})..."
             page.update()
-        bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
+
+        is_po = pair.startswith("PO ") or (pair in po_engine.PO_OTC_PAIRS)
+        if is_po:
+            bundle = await asyncio.to_thread(po_engine.get_po_chart_bundle, pair, state.get("ssid", ""), state["tf"])
+        else:
+            bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
+
         if state["live_pair"] != pair or not state["live_on"]:
             return
         body_col.controls.clear()
@@ -461,7 +467,8 @@ async def main(page: ft.Page):
 
         if not bundle:
             rt_refs["bundle"] = None
-            body_col.controls.append(ft.Text(f"Нет данных по {pair}", color="#EF4444"))
+            err_hint = " (проверьте токен SSID во вкладке Pocket Option)" if is_po else ""
+            body_col.controls.append(ft.Text(f"Нет данных по {pair}{err_hint}", color="#EF4444"))
         else:
             sec_map = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}
             per = sec_map.get(state["tf"], 60)
@@ -493,14 +500,12 @@ async def main(page: ft.Page):
 
     async def live_chart_loop():
         loop = asyncio.get_running_loop()
-        last_ui_push = 0.0
 
         def push_tick_safe(price_val: float):
-            nonlocal last_ui_push
             now_t = time.time()
-            if now_t - last_ui_push < 0.08:
+            if now_t - rt_refs["last_draw"] < 0.45:
                 return
-            last_ui_push = now_t
+            rt_refs["last_draw"] = now_t
             try:
                 _apply_live_tick(price_val)
                 page.update()
@@ -539,22 +544,23 @@ async def main(page: ft.Page):
 
         while True:
             if not state["live_on"] or not state["live_pair"] or not rt_refs.get("bundle"):
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.4)
                 continue
             pair = state["live_pair"]
             if pair in engine.CRYPTO_MAP and websocket:
                 sym = engine.CRYPTO_MAP[pair]
                 await asyncio.to_thread(crypto_ws_worker, sym, pair)
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(0.5)
+            elif pair.startswith("PO ") or (pair in po_engine.PO_OTC_PAIRS):
+                p_val = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"])
+                if p_val is not None and state["live_on"] and state["live_pair"] == pair:
+                    push_tick_safe(p_val)
+                await asyncio.sleep(0.8)
             else:
-                try:
-                    ext = await asyncio.to_thread(engine._get_extra_prices, pair)
-                    vals = [float(v) for v in (ext or {}).values() if v]
-                    if vals and state["live_on"] and state["live_pair"] == pair:
-                        push_tick_safe(vals[0])
-                except Exception:
-                    pass
-                await asyncio.sleep(0.25)
+                p_val = await asyncio.to_thread(engine.get_realtime_tick, pair)
+                if p_val is not None and state["live_on"] and state["live_pair"] == pair:
+                    push_tick_safe(p_val)
+                await asyncio.sleep(0.7)
 
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
@@ -580,8 +586,8 @@ async def main(page: ft.Page):
         plist = list(engine.ALL_PAIRS)
         candidates = []
         fallback_pool = []
-        for i in range(0, len(plist), 16):
-            batch = plist[i:i + 16]
+        for i in range(0, len(plist), 6):
+            batch = plist[i:i + 6]
             res_list = await asyncio.gather(
                 *(asyncio.to_thread(engine.analyze_pretty, p, state["tf"]) for p in batch),
                 return_exceptions=True,
@@ -598,7 +604,7 @@ async def main(page: ft.Page):
                         fallback_pool.append((pct - 4, score, pair, txt, inferred))
 
         if state.get("ssid"):
-            po_tasks = list(po_engine.PO_OTC_PAIRS.keys())[:8]
+            po_tasks = list(po_engine.PO_OTC_PAIRS.keys())[:5]
             po_res = await asyncio.gather(
                 *(asyncio.to_thread(po_engine.analyze_po_otc, nm, state["ssid"], state["tf"]) for nm in po_tasks),
                 return_exceptions=True,
@@ -977,10 +983,84 @@ async def main(page: ft.Page):
     page.controls.clear()
     page.appbar.visible = True
     page.navigation_bar.visible = True
-    page.add(tf_row, status_txt, body_col)
+    radar_title = ft.Text("", size=12, weight=ft.FontWeight.BOLD, color="#F8FAFC")
+    radar_sub = ft.Text("", size=10, color="#93C5FD")
+    radar_state = {"pair": None, "seen": {}}
+
+    def _open_radar_pair(_):
+        pr = radar_state.get("pair")
+        radar_box.visible = False
+        page.update()
+        if pr:
+            page.run_task(open_asset, pr)
+
+    def _close_radar(_):
+        radar_box.visible = False
+        page.update()
+
+    radar_box = ft.Container(
+        visible=False,
+        bgcolor="#0B132B",
+        border=ft.border.all(1.5, "#2563EB"),
+        border_radius=12,
+        padding=ft.padding.symmetric(horizontal=10, vertical=7),
+        content=ft.Row([
+            ft.Column([radar_title, radar_sub], spacing=2, expand=True),
+            ft.ElevatedButton("📈 ГРАФИК", height=30, bgcolor="#1D4ED8", color="#FFFFFF", on_click=_open_radar_pair),
+            ft.IconButton(ft.Icons.CLOSE, icon_size=16, icon_color="#94A3B8", on_click=_close_radar),
+        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+    )
+
+    async def signal_radar_loop():
+        idx = 0
+        await asyncio.sleep(8)
+        while True:
+            try:
+                plist = list(engine.ALL_PAIRS)
+                if not plist:
+                    await asyncio.sleep(10)
+                    continue
+                batch = [plist[(idx + k) % len(plist)] for k in range(4)]
+                idx = (idx + 4) % len(plist)
+                res_list = await asyncio.gather(*(asyncio.to_thread(engine.analyze_pretty, pr, state["tf"]) for pr in batch), return_exceptions=True)
+                now_t = time.time()
+                for pr, r in zip(batch, res_list):
+                    if not r or isinstance(r, Exception):
+                        continue
+                    txt, sig = r
+                    if sig not in ("BUY", "SELL"):
+                        continue
+                    score, pct = calc_accuracy(txt)
+                    if score < 4 and pct < 82:
+                        continue
+                    last_seen = radar_state["seen"].get(f"{pr}_{sig}", 0)
+                    if now_t - last_seen < 300:
+                        continue
+                    ok_f, reason = await asyncio.to_thread(engine.sniper_filter, pr, state["tf"], sig)
+                    if not ok_f:
+                        continue
+                    radar_state["seen"][f"{pr}_{sig}"] = now_t
+                    radar_state["pair"] = pr
+                    arrow = "ВВЕРХ ⬆️" if sig == "BUY" else "ВНИЗ ⬇️"
+                    radar_title.value = f"🔔 РАДАР: {pr} • {arrow} ({pct}% • {score}/5)"
+                    radar_sub.value = f"ТФ {state['tf']} • {reason[:55]}"
+                    radar_box.border = ft.border.all(1.5, "#22C55E" if sig == "BUY" else "#EF4444")
+                    radar_box.visible = True
+                    try:
+                        haptic.heavy_impact()
+                    except Exception:
+                        pass
+                    page.update()
+                    break
+            except Exception:
+                pass
+            await asyncio.sleep(14)
+
+    page.add(tf_row, radar_box, status_txt, body_col)
     page.run_task(live_chart_loop)
     page.run_task(candle_timer_loop)
     page.run_task(outcome_checker_loop)
+    page.run_task(signal_radar_loop)
     await render_tab()
 
 

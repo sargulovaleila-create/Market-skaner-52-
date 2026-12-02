@@ -788,3 +788,39 @@ def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
     if has_div and vol_ratio <= 2.2:
         return base_exp, True, "✅ Догон 1 разрешён (подтверждено дивергенцией RSI)"
     return base_exp, False, "⛔ Без догона (фиксированный вход 1 ставкой без перекрытия)"
+
+
+def get_realtime_tick(pair: str):
+    try:
+        if pair in CRYPTO_MAP:
+            sym = CRYPTO_MAP[pair]
+            ext = _get_extra_prices(sym) or {}
+            for v in ext.values():
+                if v:
+                    return float(v)
+        elif pair in FOREX_MAP and len(pair) == 6 and pair.isalpha():
+            b_c, q_c = pair[:3], pair[3:]
+            h_sq = "https://" + "forex-data-feed" + chr(46) + "swissquote" + chr(46) + "com"
+            p_sq = f"/public-quotes/bboquotes/instrument/{b_c}/{q_c}"
+            sq_d = requests.get(h_sq + p_sq, timeout=2.5).json()
+            if isinstance(sq_d, list) and sq_d:
+                top_p = next(iter(sq_d)).get("spreadProfilePrices", ())
+                if top_p:
+                    p_obj = next(iter(top_p))
+                    bid, ask = float(p_obj.get("bid", 0)), float(p_obj.get("ask", 0))
+                    if bid and ask:
+                        return (bid + ask) / 2.0
+        ticker = FOREX_MAP.get(pair) or INDEX_MAP.get(pair)
+        if ticker:
+            yh = "https://" + "query1" + chr(46) + "finance" + chr(46) + "yahoo" + chr(46) + "com"
+            u = f"{yh}/v8/finance/chart/{ticker}?interval=1m&range=1d"
+            r = requests.get(u, headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5).json()
+            res = r.get("chart", {}).get("result") or []
+            if res:
+                meta = res[0].get("meta", {})
+                mp = meta.get("regularMarketPrice")
+                if mp:
+                    return float(mp)
+    except Exception:
+        pass
+    return None

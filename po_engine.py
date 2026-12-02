@@ -202,3 +202,71 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
         + f"{verdict}"
     )
     return text, sig_type
+
+
+def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
+    clean_name = btn_name.replace("PO ", "", 1) if btn_name.startswith("PO ") else btn_name
+    asset = PO_OTC_PAIRS.get(clean_name)
+    if not asset or not ssid or not ssid.strip():
+        return None
+    try:
+        closes = list(fetch_po_otc_closes(asset, ssid, tf))
+    except Exception:
+        return None
+    if len(closes) < 25:
+        return None
+    closes = closes[-45:]
+    candles = []
+    for i, c in enumerate(closes):
+        o = closes[i - 1] if i > 0 else c
+        h = max(o, c)
+        l = min(o, c)
+        candles.append([o, h, l, c])
+
+    bb_mid, bb_up, bb_low = [], [], []
+    for i in range(len(closes)):
+        win = closes[max(0, i - 19):i + 1]
+        m = sum(win) / len(win)
+        sd = math.sqrt(sum((x - m) ** 2 for x in win) / max(1, len(win) - 1)) if len(win) > 1 else 0.0
+        bb_mid.append(m)
+        bb_up.append(m + 2.0 * sd)
+        bb_low.append(m - 2.0 * sd)
+
+    ema9 = calc_ema(closes, 9)
+    ema21 = calc_ema(closes, 21)
+    while len(ema9) < len(closes):
+        ema9.insert(0, closes[0])
+    while len(ema21) < len(closes):
+        ema21.insert(0, closes[0])
+
+    res_obj = analyze_po_otc(clean_name, ssid, tf)
+    txt = res_obj[0] if isinstance(res_obj, tuple) else f"{asset} ({tf}) OTC"
+    sig = res_obj[1] if isinstance(res_obj, tuple) else None
+    sup_l = min(c[2] for c in candles[-20:])
+    res_l = max(c[1] for c in candles[-20:])
+    return {
+        "candles": candles,
+        "bb_mid": bb_mid,
+        "bb_up": bb_up,
+        "bb_low": bb_low,
+        "ema9": ema9,
+        "ema21": ema21,
+        "sup_lvl": sup_l,
+        "res_lvl": res_l,
+        "adx": 22.0,
+        "sig": sig,
+        "text": txt,
+    }
+
+def get_po_realtime_tick(btn_name: str, ssid: str, tf: str = "1m"):
+    clean_name = btn_name.replace("PO ", "", 1) if btn_name.startswith("PO ") else btn_name
+    asset = PO_OTC_PAIRS.get(clean_name)
+    if not asset or not ssid or not ssid.strip():
+        return None
+    try:
+        closes = fetch_po_otc_closes(asset, ssid, tf)
+        if closes:
+            return float(closes[-1])
+    except Exception:
+        pass
+    return None
