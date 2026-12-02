@@ -519,7 +519,9 @@ def _get_crypto(symbol: str, tf: str):
         f_bin = ex.submit(_get_binance, symbol, tf)
         f_okx = ex.submit(_get_okx, symbol, tf)
         f_ext = ex.submit(_get_extra_prices, symbol)
-        ohlcv = f_byb.result() or f_bin.result() or f_okx.result()
+        r1, r2, r3 = f_byb.result(), f_bin.result(), f_okx.result()
+        raw = r1 if (r1 and (not isinstance(r1, tuple) or r1[0])) else (r2 if (r2 and (not isinstance(r2, tuple) or r2[0])) else r3)
+        ohlcv = raw[0] if isinstance(raw, tuple) else raw
         ex_map = f_ext.result() or {}
     src = "Crypto Live"
     if not ohlcv:
