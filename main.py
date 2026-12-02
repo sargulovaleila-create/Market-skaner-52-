@@ -290,7 +290,7 @@ async def main(page: ft.Page):
 
     def toggle_tf(_):
         state["tf"] = "5m" if state["tf"] == "1m" else "1m"
-        tf_btn.text = f"ТФ: {state['tf']}"
+        tf_btn.text = state['tf']
         page.run_task(render_tab)
 
     def toggle_auto(e):
@@ -301,14 +301,32 @@ async def main(page: ft.Page):
     async def bg_loop():
         while True:
             await asyncio.sleep(120)
-            if state["auto"]:
+            if not state["auto"]:
+                continue
+            if state["tab"] == 0:
                 await scan_top_signals()
+                continue
+            plist = list(engine.ALL_PAIRS)
+            cnt = 0
+            for i in range(0, len(plist), 12):
+                batch = plist[i:i + 12]
+                res_list = await asyncio.gather(
+                    *(asyncio.to_thread(engine.analyze_pretty, p, state["tf"]) for p in batch),
+                    return_exceptions=True,
+                )
+                for r in res_list:
+                    if r and not isinstance(r, Exception) and r[1]:
+                        cnt += 1
+            if cnt > 0:
+                notify_signal()
+                status_txt.value = f"🔥 Авто-скан ({state['tf']}): найдено сигналов {cnt} — откройте Сигналы"
+                page.update()
 
-    tf_btn = ft.ElevatedButton("ТФ: 1m", on_click=toggle_tf, bgcolor="#1E293B")
+    tf_btn = ft.ElevatedButton("1m", on_click=toggle_tf, bgcolor="#1E293B", width=64)
     auto_sw = ft.Switch(label="Авто", value=False, on_change=toggle_auto)
 
     page.appbar = ft.AppBar(
-        title=ft.Text("Market Scanner 52", size=17, weight=ft.FontWeight.BOLD),
+        title=ft.Text("Scanner 52", size=16, weight=ft.FontWeight.BOLD),
         bgcolor="#111622",
         actions=[tf_btn, auto_sw],
     )

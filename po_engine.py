@@ -124,7 +124,7 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
     if not asset:
         return None
     if not ssid:
-        return "Dlya OTC snachala otpravte komandu:\n/ssid VASH_TOKEN_IZ_BRAUZERA", None
+        return "Введите токен SSID в поле выше\nи нажмите кнопку OK", None
     try:
         closes = fetch_po_otc_closes(asset, ssid, tf)
     except Exception as e:
