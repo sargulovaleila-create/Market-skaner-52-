@@ -523,6 +523,17 @@ def _get_crypto(symbol: str, tf: str):
         ex_map = f_ext.result() or {}
     src = "Crypto Live"
     if not ohlcv:
+        try:
+            fsym = "XAUT" if "XAUT" in symbol else symbol.replace("USDT", "")
+            u = "https://" + "min-api" + chr(46) + "cryptocompare" + chr(46) + "com/data/v2/histominute"
+            d = requests.get(u, params={"fsym": fsym, "tsym": "USD", "limit": 60}, timeout=6).json()
+            rows = d.get("Data", {}).get("Data", ())
+            ohlcv = [(float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volumefrom", 0))) for r in rows if r.get("close")]
+            if ohlcv:
+                src = "CryptoCompare"
+        except Exception:
+            pass
+    if not ohlcv:
         yf_sym = symbol.replace("USDT", "-USD").replace("XAUT", "GC=F").replace("GC=F-USD", "GC=F")
         ohlcv, src = _get_forex(yf_sym, tf)
     ex_line = ", ".join(f"{k}: {v}" for k, v in ex_map.items())
