@@ -23,9 +23,35 @@ PO_OTC_PAIRS = {
     "OTC: USD/JPY": "USDJPY_otc",
     "OTC: AUD/USD": "AUDUSD_otc",
     "OTC: USD/CAD": "USDCAD_otc",
+    "OTC: USD/CHF": "USDCHF_otc",
+    "OTC: NZD/USD": "NZDUSD_otc",
     "OTC: EUR/JPY": "EURJPY_otc",
     "OTC: GBP/JPY": "GBPJPY_otc",
+    "OTC: AUD/JPY": "AUDJPY_otc",
+    "OTC: CAD/JPY": "CADJPY_otc",
+    "OTC: CHF/JPY": "CHFJPY_otc",
+    "OTC: NZD/JPY": "NZDJPY_otc",
+    "OTC: EUR/GBP": "EURGBP_otc",
+    "OTC: EUR/AUD": "EURAUD_otc",
+    "OTC: EUR/CAD": "EURCAD_otc",
+    "OTC: EUR/CHF": "EURCHF_otc",
+    "OTC: EUR/NZD": "EURNZD_otc",
+    "OTC: GBP/AUD": "GBPAUD_otc",
+    "OTC: GBP/CAD": "GBPCAD_otc",
+    "OTC: GBP/CHF": "GBPCHF_otc",
+    "OTC: AUD/CAD": "AUDCAD_otc",
+    "OTC: AUD/CHF": "AUDCHF_otc",
+    "OTC: AUD/NZD": "AUDNZD_otc",
     "OTC: ZOLOTO": "XAUUSD_otc",
+    "OTC: SEREBRO": "XAGUSD_otc",
+    "OTC: BRENT": "UKBrent_otc",
+    "OTC: WTI": "USCrude_otc",
+    "OTC: BTC": "BTCUSD_otc",
+    "OTC: ETH": "ETHUSD_otc",
+    "OTC: SOL": "SOLUSD_otc",
+    "OTC: TON": "TONUSD_otc",
+    "OTC: XRP": "XRPUSD_otc",
+    "OTC: DOGE": "DOGEUSD_otc",
 }
 
 def analyze_po_real(btn_name: str, tf: str = "1m"):
@@ -205,7 +231,7 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
 
 
 def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
-    clean_name = btn_name.replace("PO ", "", 1) if btn_name.startswith("PO ") else btn_name
+    clean_name = btn_name if btn_name in PO_OTC_PAIRS else ("OTC: " + btn_name.replace("PO ", "", 1).replace("OTC: ", "", 1))
     asset = PO_OTC_PAIRS.get(clean_name)
     if not asset or not ssid or not ssid.strip():
         return None
@@ -259,7 +285,7 @@ def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
     }
 
 def get_po_realtime_tick(btn_name: str, ssid: str, tf: str = "1m"):
-    clean_name = btn_name.replace("PO ", "", 1) if btn_name.startswith("PO ") else btn_name
+    clean_name = btn_name if btn_name in PO_OTC_PAIRS else ("OTC: " + btn_name.replace("PO ", "", 1).replace("OTC: ", "", 1))
     asset = PO_OTC_PAIRS.get(clean_name)
     if not asset or not ssid or not ssid.strip():
         return None

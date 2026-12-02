@@ -443,7 +443,7 @@ async def main(page: ft.Page):
             status_txt.value = f"Подключение REAL-TIME потока {pair} ({state['tf']})..."
             page.update()
 
-        is_po = pair.startswith("PO ") or (pair in po_engine.PO_OTC_PAIRS)
+        is_po = pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS)
         if is_po:
             bundle = await asyncio.to_thread(po_engine.get_po_chart_bundle, pair, state.get("ssid", ""), state["tf"])
         else:
@@ -551,7 +551,7 @@ async def main(page: ft.Page):
                 sym = engine.CRYPTO_MAP[pair]
                 await asyncio.to_thread(crypto_ws_worker, sym, pair)
                 await asyncio.sleep(0.5)
-            elif pair.startswith("PO ") or (pair in po_engine.PO_OTC_PAIRS):
+            elif pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS):
                 p_val = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"])
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
@@ -614,7 +614,7 @@ async def main(page: ft.Page):
                     txt, sig = r
                     if sig in ("BUY", "SELL"):
                         score, pct = calc_accuracy(txt)
-                        candidates.append((pct + 1, score, f"PO {nm}", txt, sig))
+                        candidates.append((pct + 1, score, nm, txt, sig))
 
         if not candidates and fallback_pool:
             candidates = fallback_pool
@@ -630,7 +630,7 @@ async def main(page: ft.Page):
         filter_note = "Поток подтверждён"
         for cand in candidates[:12]:
             c_pct, c_score, c_pair, c_txt, c_sig = cand
-            if c_pair.startswith("PO "):
+            if c_pair.startswith("OTC:"):
                 chosen = cand
                 filter_note = "Pocket Option OTC поток"
                 break
@@ -652,7 +652,7 @@ async def main(page: ft.Page):
 
         best_pct, best_score, best_pair, best_txt, best_sig = chosen
         raw_pair = best_pair.replace("PO ", "")
-        bundle = None if best_pair.startswith("PO ") else await asyncio.to_thread(engine.get_chart_bundle, raw_pair, state["tf"])
+        bundle = None if best_pair.startswith("OTC:") else await asyncio.to_thread(engine.get_chart_bundle, raw_pair, state["tf"])
 
         exp_str, can_dogon, dogon_note = await asyncio.to_thread(
             engine.get_trade_tactic, raw_pair, state["tf"], best_sig, best_score
