@@ -512,6 +512,23 @@ def analyze_pretty(name: str, tf: str = "5m"):
     return pretty, sig_type
 
 
+
+def _get_crypto(symbol: str, tf: str):
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        f_byb = ex.submit(_get_bybit, symbol, tf)
+        f_bin = ex.submit(_get_binance, symbol, tf)
+        f_okx = ex.submit(_get_okx, symbol, tf)
+        f_ext = ex.submit(_get_extra_prices, symbol)
+        ohlcv = f_byb.result() or f_bin.result() or f_okx.result()
+        ex_map = f_ext.result() or {}
+    src = "Crypto Live"
+    if not ohlcv:
+        yf_sym = symbol.replace("USDT", "-USD").replace("XAUT", "GC=F").replace("GC=F-USD", "GC=F")
+        ohlcv, src = _get_forex(yf_sym, tf)
+    ex_line = ", ".join(f"{k}: {v}" for k, v in ex_map.items())
+    return ohlcv, src, ex_line
+
+
 def get_chart_bundle(pair: str, tf: str = "1m"):
     pair = pair.upper()
     ohlcv = []
@@ -610,7 +627,7 @@ def _lead_lag_check(pair: str, sig: str, last_close: float):
                     return True, "Lead-Lag: лидер ниже рынка"
                 return False, "Lead-Lag: лидер против входа"
         elif pair in FOREX_MAP and FOREX_MAP[pair].endswith("=X"):
-            sq = _get_swissquote(pair)
+            sq = None
             if sq and sq.get("mid"):
                 mid = float(sq["mid"])
                 if sig == "BUY" and mid >= last_close * 0.9998:
