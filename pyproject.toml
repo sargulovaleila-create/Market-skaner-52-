@@ -1,0 +1,15 @@
+[project]
+name = "market-scanner-52"
+version = "1.0.0"
+description = "Market Scanner 52 & Pocket Option Signals"
+requires-python = ">=3.10"
+dependencies = [
+    "flet==0.24.1",
+    "requests",
+    "websocket-client",
+]
+
+[tool.flet]
+org = "com.scanner.market52"
+product = "Market Scanner 52"
+permissions = ["INTERNET", "VIBRATE"]
