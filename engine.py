@@ -197,7 +197,39 @@ def _get_extra_prices(symbol: str):
         except Exception:
             pass
 
-    with ThreadPoolExecutor(max_workers=7) as ex:
+    def q_cryptocom():
+        try:
+            inst = symbol.replace("USDT", "_USDT")
+            u = "https://" + "api" + chr(46) + "crypto" + chr(46) + "com/exchange/v1/public/get-tickers"
+            d = requests.get(u, params={"instrument_name": inst}, timeout=5).json()
+            rows = d.get("result", {}).get("data", ())
+            if rows and rows[0].get("a"):
+                prices["CryptoCom"] = float(rows[0]["a"])
+        except Exception:
+            pass
+
+    def q_bitfinex():
+        try:
+            bfx = "t" + symbol.replace("USDT", "UST")
+            u = "https://" + "api-pub" + chr(46) + "bitfinex" + chr(46) + "com/v2/ticker/" + bfx
+            d = requests.get(u, timeout=5).json()
+            if isinstance(d, list) and len(d) > 6:
+                prices["Bitfinex"] = float(d[6])
+        except Exception:
+            pass
+
+    def q_bingx():
+        try:
+            bx = symbol.replace("USDT", "-USDT")
+            u = "https://" + "open-api" + chr(46) + "bingx" + chr(46) + "com/openApi/spot/v1/ticker/24hr"
+            d = requests.get(u, params={"symbol": bx}, timeout=5).json()
+            rows = d.get("data", ())
+            if rows and rows[0].get("lastPrice"):
+                prices["BingX"] = float(rows[0]["lastPrice"])
+        except Exception:
+            pass
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
         ex.submit(q_kucoin)
         ex.submit(q_gate)
         ex.submit(q_kraken)
@@ -525,3 +557,120 @@ def get_chart_bundle(pair: str, tf: str = "1m"):
         "text": text,
         "sig": sig,
     }
+
+
+
+import datetime as _dt
+
+def _detect_divergence(candles: list, sig: str) -> bool:
+    if len(candles) < 16:
+        return False
+    closes = [c[3] for c in candles[-16:]]
+    rsis = []
+    for i in range(6, len(closes)):
+        w = closes[i - 6:i + 1]
+        gains = [max(0.0, w[j] - w[j - 1]) for j in range(1, len(w))]
+        losses = [max(0.0, w[j - 1] - w[j]) for j in range(1, len(w))]
+        ag = sum(gains) / 6.0
+        al = (sum(losses) / 6.0) or 1e-9
+        rsis.append(100.0 - (100.0 / (1.0 + ag / al)))
+    p_seg = closes[-len(rsis):]
+    mid = len(p_seg) // 2
+    if sig == "BUY":
+        p1, p2 = min(p_seg[:mid]), min(p_seg[mid:])
+        r1, r2 = min(rsis[:mid]), min(rsis[mid:])
+        return p2 <= p1 * 1.0005 and r2 > r1 + 2.0
+    if sig == "SELL":
+        p1, p2 = max(p_seg[:mid]), max(p_seg[mid:])
+        r1, r2 = max(rsis[:mid]), max(rsis[mid:])
+        return p2 >= p1 * 0.9995 and r2 < r1 - 2.0
+    return False
+
+def _session_guard(pair: str, has_div: bool):
+    if pair in CRYPTO_MAP:
+        return True, "Крипто 24/7"
+    utc_h = _dt.datetime.now(_dt.timezone.utc).hour
+    if (utc_h >= 21 or utc_h < 6) and not has_div:
+        return False, f"Ночной флэт ({utc_h:02d}:00 UTC)"
+    sess = "Лондон+Нью-Йорк" if 12 <= utc_h <= 17 else ("Лондон" if 7 <= utc_h < 12 else "Америка")
+    return True, f"Сессия: {sess}"
+
+def _lead_lag_check(pair: str, sig: str, last_close: float):
+    try:
+        if pair in CRYPTO_MAP:
+            sym = CRYPTO_MAP[pair]
+            _, _, ex_line = _get_crypto(sym, "1m")
+            nums = [float(x) for x in __import__("re").findall(r":\s*([0-9]+\.?[0-9]*)", ex_line or "")]
+            if len(nums) >= 3:
+                lead = nums[0]
+                avg = sum(nums[1:]) / len(nums[1:])
+                if sig == "BUY" and lead >= avg * 0.9998:
+                    return True, "Lead-Lag: лидер выше рынка"
+                if sig == "SELL" and lead <= avg * 1.0002:
+                    return True, "Lead-Lag: лидер ниже рынка"
+                return False, "Lead-Lag: лидер против входа"
+        elif pair in FOREX_MAP and FOREX_MAP[pair].endswith("=X"):
+            sq = _get_swissquote(pair)
+            if sq and sq.get("mid"):
+                mid = float(sq["mid"])
+                if sig == "BUY" and mid >= last_close * 0.9998:
+                    return True, "Swissquote: тик вверх"
+                if sig == "SELL" and mid <= last_close * 1.0002:
+                    return True, "Swissquote: тик вниз"
+    except Exception:
+        pass
+    return True, "Поток синхронизирован"
+
+def sniper_filter(pair: str, tf: str, sig: str):
+    bundle = get_chart_bundle(pair, tf)
+    if not bundle or len(bundle["candles"]) < 15:
+        return False, "Мало данных"
+    candles = bundle["candles"]
+    ranges = [max(1e-9, c[1] - c[2]) for c in candles[-15:-1]]
+    avg_rng = sum(ranges) / len(ranges)
+    o, h, l, cl = candles[-1][:4]
+    last_rng = max(1e-9, h - l)
+
+    # 1. Анти-флэт и защита от новостных прострелов (ATR)
+    if last_rng < avg_rng * 0.25:
+        return False, "Флэт (низкая волатильность)"
+    if last_rng > avg_rng * 3.3:
+        return False, "Новостной импульс (ATR > 3.3x)"
+
+    # 2. Фильтр разворотной свечи у границ Bollinger Bands
+    bb_up = bundle["bb_up"][-1]
+    bb_low = bundle["bb_low"][-1]
+    pos_in_bar = (cl - l) / last_rng
+    if sig == "BUY":
+        near_bb = l <= bb_low * 1.0008 or cl <= bb_low * 1.0012
+        reversal_ok = pos_in_bar >= 0.35 or cl >= o
+        if not (near_bb and reversal_ok):
+            return False, "Нет подтверждения отскока от нижней BB"
+    elif sig == "SELL":
+        near_bb = h >= bb_up * 0.9992 or cl >= bb_up * 0.9988
+        reversal_ok = pos_in_bar <= 0.65 or cl <= o
+        if not (near_bb and reversal_ok):
+            return False, "Нет подтверждения отбоя от верхней BB"
+
+    # 3. MTF-фильтр старшего таймфрейма
+    htf = "5m" if tf in ("5s", "15s", "1m") else "15m"
+    if tf != "15m":
+        htf_b = get_chart_bundle(pair, htf)
+        if htf_b and len(htf_b["ema9"]) >= 2:
+            h_up = htf_b["ema9"][-1] >= htf_b["ema21"][-1]
+            h_dn = htf_b["ema9"][-1] <= htf_b["ema21"][-1]
+            htf_txt = htf_b["text"]
+            if sig == "BUY" and not h_up and "RSI(14): 2" not in htf_txt and "RSI(14): 3" not in htf_txt:
+                return False, f"MTF {htf}: тренд против входа"
+            if sig == "SELL" and not h_dn and "RSI(14): 7" not in htf_txt and "RSI(14): 8" not in htf_txt:
+                return False, f"MTF {htf}: тренд против входа"
+
+    has_div = _detect_divergence(candles, sig)
+    ok_sess, sess_msg = _session_guard(pair, has_div)
+    if not ok_sess:
+        return False, sess_msg
+    ok_ll, ll_msg = _lead_lag_check(pair, sig, cl)
+    if not ok_ll:
+        return False, ll_msg
+    div_tag = " + RSI Дивергенция!" if has_div else ""
+    return True, f"{sess_msg} | {ll_msg}{div_tag}"
