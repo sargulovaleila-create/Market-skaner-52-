@@ -45,40 +45,62 @@ def analyze_po_real(btn_name: str, tf: str = "1m"):
         po_dir = "🟡 <b>POCKET OPTION: ЖДЁМ ВХОД ⏳</b>"
     return f"{btn_name} | {po_dir}\n\n{raw_text}", sig_type
 
+_LAST_GOOD_HOST = None
+
+def _normalize_ssid(raw_ssid: str) -> str:
+    s = (raw_ssid or "").strip().strip('"').strip("'")
+    if not s:
+        return ""
+    if s.startswith("42["):
+        return s
+    return f'42["auth",{{"session":"{s}","isDemo":1,"uid":0,"platform":2}}]'
+
 def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
+    global _LAST_GOOD_HOST
     period = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}.get(tf, 60)
-    hosts = (
+    base_hosts = [
         "api-eu." + "po." + "market",
         "demo-api-eu." + "po." + "market",
         "api-l." + "po." + "market",
         "api-asia." + "po." + "market",
         "api-sc." + "po." + "market",
         "api-us-north." + "po." + "market",
-    )
+    ]
+    hosts = ([_LAST_GOOD_HOST] + [h for h in base_hosts if h != _LAST_GOOD_HOST]) if _LAST_GOOD_HOST else base_hosts
     ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
     orig = "https://" + "pocketoption." + "com"
+    auth_msg = _normalize_ssid(ssid)
     last_err = ""
+
     for h in hosts:
         ws_url = f"wss://{h}/socket.io/?EIO=4&transport=websocket"
         ws = None
         try:
-            ws = websocket.create_connection(ws_url, timeout=6, origin=orig, header=[f"User-Agent: {ua}"])
-            ws.settimeout(3.0)
+            ws = websocket.create_connection(ws_url, timeout=3.5, origin=orig, header=[f"User-Agent: {ua}"])
+            ws.settimeout(2.5)
             ws.recv()
             ws.send("40")
-            while True:
+            handshake_ok = False
+            hs_deadline = time.time() + 3.0
+            while time.time() < hs_deadline:
                 pkt = ws.recv()
+                if isinstance(pkt, bytes):
+                    pkt = pkt.decode("utf-8", errors="ignore")
                 if isinstance(pkt, str) and pkt.startswith("40"):
+                    handshake_ok = True
                     break
-            auth_msg = ssid if ssid.startswith("42") else f'42["auth",{{"session":"{ssid}","isDemo":1,"uid":0,"platform":2}}]'
+            if not handshake_ok:
+                raise RuntimeError("Нет ответа 40 от сокета")
+
             ws.send(auth_msg)
-            time.sleep(0.8)
+            time.sleep(0.5)
             ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":{period}}}]')
             now = int(time.time())
-            req = json.dumps(["loadHistoryPeriod", {"asset": asset, "index": now, "time": now, "offset": period * 80, "period": period}])
+            req = json.dumps(["loadHistoryPeriod", {"asset": asset, "index": now, "time": now, "offset": period * 90, "period": period}])
             ws.send("42" + req)
+
             closes = []
-            deadline = time.time() + 5.0
+            deadline = time.time() + 4.5
             while time.time() < deadline:
                 msg = ws.recv()
                 if msg == "2":
@@ -87,13 +109,12 @@ def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
                 if isinstance(msg, bytes):
                     msg = msg.decode("utf-8", errors="ignore")
                 if isinstance(msg, str) and "{" in msg and ("candles" in msg or "history" in msg):
-                    raw_json = msg[msg.index("{"):msg.rindex("}") + 1]
+                    raw_json = msg[msg.index("{"):msg.rfind("}") + 1]
                     data = json.loads(raw_json)
                     candles = data.get("candles") or data.get("history") or ()
                     for row in candles:
                         if isinstance(row, (list, tuple)) and len(row) >= 5:
                             it = iter(row)
-                            next(it, None)
                             next(it, None)
                             c_val = next(it, None)
                             if c_val is not None:
@@ -104,8 +125,10 @@ def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
                             c_val = next(it, None)
                             if c_val is not None:
                                 closes.append(float(c_val))
-                    if len(closes) >= 25:
+                    if len(closes) >= 35:
+                        _LAST_GOOD_HOST = h
                         return closes
+            last_err = f"{h}: пустая история"
         except Exception as e:
             last_err = f"{h}: {e}"
             continue
@@ -123,15 +146,15 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
     asset = PO_OTC_PAIRS.get(btn_name)
     if not asset:
         return None
-    if not ssid:
-        return "Введите токен SSID в поле выше\nи нажмите кнопку OK", None
+    if not ssid or not ssid.strip():
+        return "Введите токен SSID в поле выше и нажмите кнопку OK", None
     try:
         closes = fetch_po_otc_closes(asset, ssid, tf)
     except Exception as e:
-        return f"Oshibka OTC WebSocket (proverte /ssid): {e}", None
+        return f"Ошибка OTC WebSocket (проверьте SSID): {e}", None
 
     if len(closes) < 35:
-        return "Net OTC svechej (vozmozhno ustarel /ssid ili para zakryta).", None
+        return "Недостаточно OTC свечей (возможно, устарел SSID или пара закрыта).", None
 
     price = closes[-1]
     last20 = closes[-20:]
@@ -149,6 +172,8 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
     al = sum(losses[-14:]) / 14.0
     rsi = 100.0 - (100.0 / (1.0 + (ag / al if al != 0 else 100.0)))
 
+    ema9 = calc_ema(closes, 9)[-1]
+    ema21 = calc_ema(closes, 21)[-1]
     ema12 = calc_ema(closes, 12)
     ema26 = calc_ema(closes, 26)
     off = len(ema12) - len(ema26)
@@ -156,23 +181,24 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
     sig_s = calc_ema(macd_s, 9)
     macd_v, sig_v = macd_s[-1], sig_s[-1]
 
-    exp = {"5s": "15-30 sec", "15s": "30-60 sec", "1m": "1-3 min", "3m": "3-5 min", "5m": "5-15 min", "15m": "15-30 min"}.get(tf, "1-3 min")
-    if price >= bb_up and rsi >= 70:
-        verdict = f"OTC SIGNAL: VNIZ ⬇️ (Ekspiraciya {exp})"
+    exp = {"5s": "15-30 сек", "15s": "30-60 сек", "1m": "1-3 мин", "3m": "3-5 мин", "5m": "5-15 мин", "15m": "15-30 мин"}.get(tf, "1-3 мин")
+    if (price >= bb_up and rsi >= 68) or (rsi >= 74 and macd_v < sig_v):
+        verdict = f"OTC СИГНАЛ: ВНИЗ ⬇️ (Экспирация {exp})"
         sig_type = "SELL"
-    elif price <= bb_low and rsi <= 30:
-        verdict = f"OTC SIGNAL: VVERH ⬆️ (Ekspiraciya {exp})"
+    elif (price <= bb_low and rsi <= 32) or (rsi <= 26 and macd_v > sig_v):
+        verdict = f"OTC СИГНАЛ: ВВЕРХ ⬆️ (Экспирация {exp})"
         sig_type = "BUY"
     else:
-        verdict = "OTC: NEJTRALNO (Zhdem signal) ⏳"
+        verdict = "OTC: НЕЙТРАЛЬНО (Ждём сигнал) ⏳"
         sig_type = None
 
+    trend_tag = "EMA9 > EMA21 (рост)" if ema9 > ema21 else "EMA9 < EMA21 (снижение)"
     text = (
-        f"{asset} ({tf}) [Pocket Option OTC]\n"
-        f"Price: {fmt_p(price, asset)}\n"
-        f"BB: {fmt_p(bb_low, asset)} / {fmt_p(sma20, asset)} / {fmt_p(bb_up, asset)}\n"
-        f"RSI(14): {rsi:.1f}\n"
-        f"MACD: {macd_v:.5f} | Sig: {sig_v:.5f}\n\n"
-        f"{verdict}"
+        f"{asset} ({tf}) [Pocket Option OTC]" + chr(10)
+        + f"Цена: {fmt_p(price, asset)}" + chr(10)
+        + f"BB: {fmt_p(bb_low, asset)} / {fmt_p(sma20, asset)} / {fmt_p(bb_up, asset)}" + chr(10)
+        + f"RSI(14): {rsi:.1f} | {trend_tag}" + chr(10)
+        + f"MACD: {macd_v:.5f} | Sig: {sig_v:.5f}" + chr(10) + chr(10)
+        + f"{verdict}"
     )
     return text, sig_type
