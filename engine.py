@@ -207,8 +207,21 @@ def _get_extra_prices(symbol: str):
         ex.submit(q_coinbase)
     return prices
 
+def _agg_candles(ohlcv: list, step: int) -> list:
+    out = []
+    for i in range(0, len(ohlcv) - step + 1, step):
+        ch = ohlcv[i:i + step]
+        out.append((ch[0][0], max(x[1] for x in ch), min(x[2] for x in ch), ch[-1][3], sum(x[4] for x in ch)))
+    return out
+
 def _get_forex(ticker: str, tf: str):
-    rng = "2d" if tf == "1m" else "5d"
+    if tf == "3m":
+        base, src = _get_forex(ticker, "1m")
+        return (_agg_candles(base, 3), src + " (3m)") if base else ((), None)
+    if tf in ("5s", "15s"):
+        base, src = _get_forex(ticker, "1m")
+        return (base, f"{src} ({tf} Fast)") if base else ((), None)
+    rng = "2d" if tf == "1m" else ("1mo" if tf == "15m" else "5d")
     url = "https://" + "query1.finance." + "yahoo." + "com/v8/finance/chart/" + ticker
     try:
         r = requests.get(url, params={"interval": tf, "range": rng}, headers={"User-Agent": "Mozilla/5.0"}, timeout=8).json()
@@ -482,7 +495,7 @@ def get_chart_bundle(pair: str, tf: str = "1m"):
     if len(ohlcv) < 25:
         return None
     candles = ohlcv[-45:]
-    closes = [c[4] for c in ohlcv]
+    closes = [c[3] for c in ohlcv]
     bb_up, bb_mid, bb_low, ema9, ema21 = [], [], [], [], []
     e9 = closes[0]
     e21 = closes[0]

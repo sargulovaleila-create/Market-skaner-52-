@@ -36,7 +36,7 @@ def analyze_po_real(btn_name: str, tf: str = "1m"):
     if not res:
         return None
     raw_text, sig_type = res
-    exp = "1-3 min" if tf == "1m" else "5-15 min"
+    exp = {"5s": "15-30 sec", "15s": "30-60 sec", "1m": "1-3 min", "3m": "3-5 min", "5m": "5-15 min", "15m": "15-30 min"}.get(tf, "1-3 min")
     if sig_type == "BUY":
         po_dir = f"🟢 <b>POCKET OPTION: ВВЕРХ ⬆️</b> (Ekspiraciya {exp})"
     elif sig_type == "SELL":
@@ -46,7 +46,7 @@ def analyze_po_real(btn_name: str, tf: str = "1m"):
     return f"{btn_name} | {po_dir}\n\n{raw_text}", sig_type
 
 def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
-    period = 60 if tf == "1m" else 300
+    period = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}.get(tf, 60)
     hosts = (
         "api-eu." + "po." + "market",
         "demo-api-eu." + "po." + "market",
@@ -156,7 +156,7 @@ def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
     sig_s = calc_ema(macd_s, 9)
     macd_v, sig_v = macd_s[-1], sig_s[-1]
 
-    exp = "1-3 min" if tf == "1m" else "5-15 min"
+    exp = {"5s": "15-30 sec", "15s": "30-60 sec", "1m": "1-3 min", "3m": "3-5 min", "5m": "5-15 min", "15m": "15-30 min"}.get(tf, "1-3 min")
     if price >= bb_up and rsi >= 70:
         verdict = f"OTC SIGNAL: VNIZ ⬇️ (Ekspiraciya {exp})"
         sig_type = "SELL"

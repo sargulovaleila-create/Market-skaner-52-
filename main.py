@@ -17,7 +17,7 @@ def clean_html(txt: str) -> str:
     return re.sub(r"<[^>]+>", "", txt or "")
 
 
-def build_candle_canvas(bundle: dict, width: float = 340, height: float = 190) -> cv.Canvas:
+def build_candle_canvas(bundle: dict, width: float = 340, height: float = 205) -> cv.Canvas:
     candles = bundle["candles"]
     bb_up = bundle["bb_up"]
     bb_mid = bundle["bb_mid"]
@@ -26,18 +26,19 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 190) -
     ema21 = bundle["ema21"]
 
     all_vals = (
-        [c[2] for c in candles]
-        + [c[3] for c in candles]
+        [c[1] for c in candles]
+        + [c[2] for c in candles]
         + bb_up
         + bb_low
     )
     hi = max(all_vals)
     lo = min(all_vals)
     span = (hi - lo) or 1e-6
-    pad_t, pad_b = 12, 12
+    pad_t, pad_b = 14, 14
     plot_h = height - pad_t - pad_b
+    plot_w = width - 16
     n = len(candles)
-    step_x = (width - 16) / max(1, n)
+    step_x = plot_w / max(1, n)
 
     def y_of(v: float) -> float:
         return pad_t + (hi - v) / span * plot_h
@@ -63,17 +64,21 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 190) -
     add_poly(ema9, "#F59E0B", 1.4)
     add_poly(ema21, "#A855F7", 1.4)
 
-    body_w = max(2.5, step_x * 0.58)
+    body_w = max(3.0, step_x * 0.62)
     for i, c in enumerate(candles):
-        _, o, h, l, cl = c[:5]
+        o, h, l, cl = c[0], c[1], c[2], c[3]
         cx = 8 + (i + 0.5) * step_x
         col = "#22C55E" if cl >= o else "#EF4444"
-        shapes.append(cv.Line(cx, y_of(h), cx, y_of(l), paint=ft.Paint(color=col, stroke_width=1.2)))
+        shapes.append(cv.Line(cx, y_of(h), cx, y_of(l), paint=ft.Paint(color=col, stroke_width=1.3)))
         top_y = y_of(max(o, cl))
-        bot_y = max(top_y + 1.5, y_of(min(o, cl)))
+        bot_y = max(top_y + 1.8, y_of(min(o, cl)))
         shapes.append(
             cv.Rect(cx - body_w / 2, top_y, body_w, bot_y - top_y, paint=ft.Paint(color=col))
         )
+
+    last_cl = candles[-1][3]
+    ly = y_of(last_cl)
+    shapes.append(cv.Line(8, ly, width - 8, ly, paint=ft.Paint(color="#38BDF888", stroke_width=1.0)))
 
     return cv.Canvas(shapes, width=width, height=height)
 
@@ -147,7 +152,10 @@ async def main(page: ft.Page):
         bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
         body_col.controls.clear()
         body_col.controls.append(
-            ft.ElevatedButton("← Назад к списку", on_click=lambda _: page.run_task(render_tab))
+            ft.Row([
+                ft.ElevatedButton("← Назад", on_click=lambda _: page.run_task(render_tab)),
+                ft.ElevatedButton("↻ Обновить график", bgcolor="#1E293B", on_click=lambda _: page.run_task(open_asset, pair)),
+            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         )
         if not bundle:
             body_col.controls.append(ft.Text(f"Нет данных по {pair}", color="#EF4444"))
@@ -288,10 +296,30 @@ async def main(page: ft.Page):
         elif t == 4:
             render_grid(INDEX_LIST, "Индексы и Сырьё")
 
-    def toggle_tf(_):
-        state["tf"] = "5m" if state["tf"] == "1m" else "1m"
-        tf_btn.text = state['tf']
+    TFS = ["5s", "15s", "1m", "3m", "5m", "15m"]
+    tf_row = ft.Row(spacing=4, scroll=ft.ScrollMode.AUTO)
+
+    def set_tf(val: str):
+        state["tf"] = val
+        tf_btn.text = val
+        for b in tf_row.controls:
+            b.bgcolor = "#2563EB" if b.text == val else "#151924"
         page.run_task(render_tab)
+
+    for _t in TFS:
+        tf_row.controls.append(
+            ft.ElevatedButton(
+                _t,
+                height=30,
+                bgcolor="#2563EB" if _t == "1m" else "#151924",
+                color="#F8FAFC",
+                on_click=lambda _, v=_t: set_tf(v),
+            )
+        )
+
+    def toggle_tf(_):
+        idx = (TFS.index(state["tf"]) + 1) % len(TFS) if state["tf"] in TFS else 2
+        set_tf(TFS[idx])
 
     def toggle_auto(e):
         state["auto"] = e.control.value
@@ -348,7 +376,7 @@ async def main(page: ft.Page):
         ],
     )
 
-    page.add(status_txt, body_col)
+    page.add(tf_row, status_txt, body_col)
     page.run_task(bg_loop)
     await render_tab()
 
