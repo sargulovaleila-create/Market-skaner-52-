@@ -51,7 +51,7 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -
         return pad_t + (hi - v) / span * plot_h
 
     shapes = [
-        cv.Rect(0, 0, width, height, border_radius=12, paint=ft.Paint(color="#111622")),
+        cv.Rect(0, 0, width, height, border_radius=12, paint=ft.Paint(color="#090C14")),
     ]
     for g in range(1, 4):
         gy = pad_t + plot_h * (g / 4)
@@ -75,12 +75,20 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -
     for i, c in enumerate(candles):
         o, h, l, cl = c[0], c[1], c[2], c[3]
         cx = 8 + (i + 0.5) * step_x
-        col = "#22C55E" if cl >= o else "#EF4444"
+        col = "#2563EB" if cl >= o else "#EF4444"
         shapes.append(cv.Line(cx, y_of(h), cx, y_of(l), paint=ft.Paint(color=col, stroke_width=1.3)))
         top_y = y_of(max(o, cl))
         bot_y = max(top_y + 1.8, y_of(min(o, cl)))
         shapes.append(cv.Rect(cx - body_w / 2, top_y, body_w, bot_y - top_y, paint=ft.Paint(color=col)))
 
+    sup_lvl = bundle.get("sup_lvl")
+    res_lvl = bundle.get("res_lvl")
+    if sup_lvl and lo <= sup_lvl <= hi:
+        sy = y_of(sup_lvl)
+        shapes.append(cv.Line(8, sy, width - 8, sy, paint=ft.Paint(color="#38BDF8AA", stroke_width=1.3)))
+    if res_lvl and lo <= res_lvl <= hi:
+        ry = y_of(res_lvl)
+        shapes.append(cv.Line(8, ry, width - 8, ry, paint=ft.Paint(color="#EF4444AA", stroke_width=1.3)))
     ly = y_of(candles[-1][3])
     shapes.append(cv.Line(8, ly, width - 8, ly, paint=ft.Paint(color="#38BDF888", stroke_width=1.0)))
     return cv.Canvas(shapes, width=width, height=height)
@@ -89,7 +97,7 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -
 async def main(page: ft.Page):
     page.title = "Scanner 52 Pro"
     page.theme_mode = ft.ThemeMode.DARK
-    page.bgcolor = "#0B0E14"
+    page.bgcolor = "#050608"
     page.padding = 10
 
     haptic = ft.HapticFeedback()
@@ -131,18 +139,31 @@ async def main(page: ft.Page):
     timer_text = ft.Text("", size=14, weight=ft.FontWeight.BOLD, color="#FACC15")
     body_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10)
 
-    def calc_stake(can_dogon: bool) -> tuple[float, float]:
+    def calc_stake(can_dogon: bool) -> tuple[float, float, str]:
         b = state["bank"]
         bal = max(1.0, float(b.get("balance", 100.0)))
+        start_b = max(1.0, float(b.get("start_balance", bal)))
         rp = max(0.5, min(20.0, float(b.get("risk_pct", 2.0))))
-        base_stake = round(max(1.0, bal * (rp / 100.0)), 2)
+        payout = max(50.0, min(98.0, float(b.get("payout_pct", 85.0))))
         streak = int(b.get("loss_streak", 0))
+        dd_pct = ((start_b - bal) / start_b) * 100.0
+
+        if streak >= 2 or dd_pct >= 6.0:
+            safe_st = round(max(1.0, bal * 0.01), 2)
+            return safe_st, 0.0, "🛑 СТОП-ЗАЩИТА: серия минусов — ставка 1%, догон отключён"
+
+        if payout < 75.0:
+            base_st = round(max(1.0, bal * (rp / 100.0)), 2)
+            return base_st, 0.0, f"⚠️ Выплата {payout}% < 75%: вход строго 1 ставкой"
+
+        k_dogon = round((1.0 + 100.0 / payout) * 1.05, 2)
+        base_stake = round(max(1.0, bal * (rp / 100.0)), 2)
         if b.get("allow_martingale", True) and can_dogon and streak == 1:
-            stake = round(min(bal * 0.25, base_stake * 2.2), 2)
+            stake = round(min(bal * 0.25, base_stake * k_dogon), 2)
         else:
             stake = min(bal, base_stake)
-        dogon_next = round(min(bal - stake, stake * 2.2), 2)
-        return max(1.0, stake), max(0.0, dogon_next)
+        dogon_next = round(min(bal - stake, stake * k_dogon), 2) if (b.get("allow_martingale", True) and can_dogon) else 0.0
+        return max(1.0, stake), max(0.0, dogon_next), f"Коэф. x{k_dogon} под выплату {payout}%"
 
     def notify_signal():
         try:
@@ -152,13 +173,13 @@ async def main(page: ft.Page):
             pass
         page.snack_bar = ft.SnackBar(
             ft.Text("🎯 Найден сигнал! Проверьте карточку входа.", weight=ft.FontWeight.BOLD),
-            bgcolor="#16A34A",
+            bgcolor="#1D4ED8",
             duration=2500,
         )
         page.snack_bar.open = True
 
     def make_card(title: str, raw_text: str, sig_type, bundle=None):
-        border_col = "#22C55E" if sig_type == "BUY" else ("#EF4444" if sig_type == "SELL" else "#1E293B")
+        border_col = "#2563EB" if sig_type == "BUY" else ("#EF4444" if sig_type == "SELL" else "#111827")
         items = [
             ft.Row(
                 [
@@ -179,7 +200,7 @@ async def main(page: ft.Page):
         items.append(ft.Text(clean_html(raw_text), size=12, color="#E2E8F0", selectable=True))
         return ft.Container(
             content=ft.Column(items, spacing=8),
-            bgcolor="#151924",
+            bgcolor="#0D111A",
             border=ft.border.all(1.5, border_col),
             border_radius=14,
             padding=12,
@@ -195,7 +216,7 @@ async def main(page: ft.Page):
             rem = per - (int(time.time()) % per)
             if rem >= per - 5:
                 timer_text.value = f"🟢 ОКНО ВХОДА ОТКРЫТО! Заходите сейчас ({rem}с)"
-                timer_text.color = "#22C55E"
+                timer_text.color = "#2563EB"
             elif rem <= 10:
                 timer_text.value = f"⚡ ПРИГОТОВЬТЕСЬ! Новая свеча через {rem} сек..."
                 timer_text.color = "#F97316"
@@ -283,7 +304,7 @@ async def main(page: ft.Page):
                 ft.ElevatedButton(
                     qp,
                     height=30,
-                    bgcolor="#2563EB" if qp == pair else "#151924",
+                    bgcolor="#1D4ED8" if qp == pair else "#0D111A",
                     color="#FFFFFF",
                     on_click=lambda _, x=qp: page.run_task(open_asset, x),
                 )
@@ -294,10 +315,10 @@ async def main(page: ft.Page):
         )
         bal_val = state["bank"].get("balance", 100.0)
         top_actions = ft.Row([
-            ft.ElevatedButton(f"💰 ${bal_val}", bgcolor="#1E293B", on_click=show_stats_view),
+            ft.ElevatedButton(f"💰 ${bal_val}", bgcolor="#111827", on_click=show_stats_view),
             ft.ElevatedButton(
                 "🎯 НАЙТИ СИГНАЛ",
-                bgcolor="#16A34A",
+                bgcolor="#1D4ED8",
                 color="#FFFFFF",
                 on_click=lambda _: page.run_task(scan_top_signals, True),
             ),
@@ -321,7 +342,7 @@ async def main(page: ft.Page):
         body_col.controls.clear()
         hero_btn = ft.ElevatedButton(
             f"🎯 НАЙТИ СИГНАЛ ({state['tf']})",
-            bgcolor="#16A34A",
+            bgcolor="#1D4ED8",
             color="#FFFFFF",
             height=46,
             width=320,
@@ -334,7 +355,7 @@ async def main(page: ft.Page):
             return
 
         status_txt.value = f"🔍 Быстрый скан 52 активов + риск-расчёт ({state['tf']})..."
-        body_col.controls.append(ft.ProgressBar(color="#22C55E"))
+        body_col.controls.append(ft.ProgressBar(color="#2563EB"))
         page.update()
 
         plist = list(engine.ALL_PAIRS)
@@ -411,13 +432,13 @@ async def main(page: ft.Page):
         exp_str, can_dogon, dogon_note = await asyncio.to_thread(
             engine.get_trade_tactic, raw_pair, state["tf"], best_sig, best_score
         )
-        stake_usd, dogon_usd = calc_stake(can_dogon)
+        stake_usd, dogon_usd, bank_guard_msg = calc_stake(can_dogon)
         bal_now = state["bank"].get("balance", 100.0)
         risk_now = state["bank"].get("risk_pct", 2.0)
 
         dir_label = "🟢 ВХОД ВВЕРХ ⬆ (CALL)" if best_sig == "BUY" else "🔴 ВХОД ВНИЗ ⬇ (PUT)"
-        dir_color = "#16A34A" if best_sig == "BUY" else "#DC2626"
-        dogon_line = f"{dogon_note} | Сумма перекрытия: ${dogon_usd}" if (can_dogon and dogon_usd > 0) else dogon_note
+        dir_color = "#1D4ED8" if best_sig == "BUY" else "#DC2626"
+        dogon_line = f"{dogon_note} | Перекрытие: ${dogon_usd} ({bank_guard_msg})" if dogon_usd > 0 else f"{dogon_note} ({bank_guard_msg})"
 
         signal_banner = ft.Container(
             content=ft.Column([
@@ -440,10 +461,10 @@ async def main(page: ft.Page):
                 ft.Text(f"⏱ Время экспирации: {exp_str}", size=14, weight=ft.FontWeight.BOLD, color="#38BDF8"),
                 ft.Text(f"💵 Сумма сделки: ${stake_usd} ({risk_now}% от баланса ${bal_now})", size=13, weight=ft.FontWeight.BOLD, color="#FDE047"),
                 ft.Text(dogon_line, size=12, color="#E2E8F0"),
-                ft.Text(f"🛡 {filter_note}", size=11, color="#4ADE80"),
+                ft.Text(f"🛡 {filter_note}", size=11, color="#38BDF8"),
                 timer_text,
             ], spacing=7),
-            bgcolor="#151924",
+            bgcolor="#0D111A",
             border=ft.border.all(2, dir_color),
             border_radius=14,
             padding=12,
@@ -479,8 +500,9 @@ async def main(page: ft.Page):
         net_pnl = round(float(bk.get("balance", 100.0)) - float(bk.get("start_balance", 100.0)), 2)
         pnl_sign = "+" if net_pnl >= 0 else ""
 
-        bal_field = ft.TextField(label="Баланс ($)", value=str(bk.get("balance", 100.0)), width=115, text_size=13)
-        risk_field = ft.TextField(label="Риск (%)", value=str(bk.get("risk_pct", 2.0)), width=95, text_size=13)
+        bal_field = ft.TextField(label="Баланс ($)", value=str(bk.get("balance", 100.0)), width=105, text_size=13)
+        risk_field = ft.TextField(label="Риск (%)", value=str(bk.get("risk_pct", 2.0)), width=85, text_size=13)
+        pay_field = ft.TextField(label="Выплата %", value=str(bk.get("payout_pct", 85.0)), width=95, text_size=13)
         mg_switch = ft.Switch(label="Разрешить 1 догон (x2.2)", value=bool(bk.get("allow_martingale", True)))
 
         async def save_bank(_):
@@ -490,6 +512,7 @@ async def main(page: ft.Page):
                 bk["balance"] = new_b
                 bk["start_balance"] = new_b
                 bk["risk_pct"] = new_r
+                bk["payout_pct"] = round(max(50.0, min(98.0, float(pay_field.value.replace(',', '.')))), 1)
                 bk["allow_martingale"] = mg_switch.value
                 bk["loss_streak"] = 0
                 await page.client_storage.set_async("bank_cfg", bk)
@@ -518,13 +541,13 @@ async def main(page: ft.Page):
             ft.Container(
                 content=ft.Column([
                     ft.Text("💰 Управление балансом и риском", size=16, weight=ft.FontWeight.BOLD),
-                    ft.Row([bal_field, risk_field, ft.ElevatedButton("Сохранить", bgcolor="#2563EB", on_click=save_bank)]),
+                    ft.Row([bal_field, risk_field, pay_field], spacing=6), ft.ElevatedButton("Сохранить настройки", bgcolor="#1D4ED8", on_click=save_bank),
                     mg_switch,
-                    ft.Divider(color="#1E293B"),
+                    ft.Divider(color="#111827"),
                     ft.Text(f"Текущий баланс: ${bk.get('balance', 100.0)} ({pnl_sign}${net_pnl})", size=15, weight=ft.FontWeight.BOLD, color="#38BDF8"),
-                    ft.Text(f"✅ WIN: {w}  |  ❌ LOSS: {l}  |  🎯 Винрейт: {wr}%", size=14, color="#4ADE80"),
+                    ft.Text(f"✅ WIN: {w}  |  ❌ LOSS: {l}  |  🎯 Винрейт: {wr}%", size=14, color="#38BDF8"),
                 ], spacing=8),
-                bgcolor="#151924",
+                bgcolor="#0D111A",
                 padding=12,
                 border_radius=12,
             )
@@ -535,7 +558,7 @@ async def main(page: ft.Page):
         if not hist:
             body_col.controls.append(ft.Text("Пока нет завершённых сделок. Нажмите «НАЙТИ СИГНАЛ» — итог запишется автоматически.", size=12, color="#94A3B8"))
         for h_item in hist[:20]:
-            col = "#22C55E" if h_item.get("won") else "#EF4444"
+            col = "#2563EB" if h_item.get("won") else "#EF4444"
             p_txt = f"+${h_item['pnl']}" if h_item["pnl"] >= 0 else f"-${abs(h_item['pnl'])}"
             body_col.controls.append(
                 ft.Container(
@@ -543,7 +566,7 @@ async def main(page: ft.Page):
                         ft.Text(f"{h_item['time']} • {h_item['pair']} ({h_item['sig']})", size=12, weight=ft.FontWeight.BOLD),
                         ft.Text(f"{p_txt} | Баланс ${h_item['bal']}", size=12, color=col, weight=ft.FontWeight.BOLD),
                     ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                    bgcolor="#111622",
+                    bgcolor="#090C14",
                     padding=9,
                     border_radius=8,
                 )
@@ -577,8 +600,8 @@ async def main(page: ft.Page):
 
         body_col.controls.append(
             ft.Row([
-                ft.ElevatedButton("REAL (Биржи/FX)", bgcolor="#2563EB" if state["po_mode"] == "REAL" else "#1E293B", on_click=lambda _: set_po_mode("REAL")),
-                ft.ElevatedButton("OTC (WebSocket)", bgcolor="#2563EB" if state["po_mode"] == "OTC" else "#1E293B", on_click=lambda _: set_po_mode("OTC")),
+                ft.ElevatedButton("REAL (Биржи/FX)", bgcolor="#1D4ED8" if state["po_mode"] == "REAL" else "#111827", on_click=lambda _: set_po_mode("REAL")),
+                ft.ElevatedButton("OTC (WebSocket)", bgcolor="#1D4ED8" if state["po_mode"] == "OTC" else "#111827", on_click=lambda _: set_po_mode("OTC")),
             ])
         )
         if state["po_mode"] == "OTC":
@@ -617,7 +640,7 @@ async def main(page: ft.Page):
         grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
         for p in pairs:
             grid.controls.append(
-                ft.ElevatedButton(p, bgcolor="#1E293B", color="#F8FAFC", on_click=lambda _, pair=p: page.run_task(open_asset, pair))
+                ft.ElevatedButton(p, bgcolor="#111827", color="#F8FAFC", on_click=lambda _, pair=p: page.run_task(open_asset, pair))
             )
         body_col.controls.append(grid)
         status_txt.value = f"Раздел: {label}"
@@ -644,7 +667,7 @@ async def main(page: ft.Page):
         state["tf"] = val
         tf_btn.text = val
         for b in tf_row.controls:
-            b.bgcolor = "#2563EB" if b.text == val else "#151924"
+            b.bgcolor = "#1D4ED8" if b.text == val else "#0D111A"
         page.run_task(render_tab)
 
     for _t in TFS:
@@ -652,7 +675,7 @@ async def main(page: ft.Page):
             ft.ElevatedButton(
                 _t,
                 height=30,
-                bgcolor="#2563EB" if _t == "1m" else "#151924",
+                bgcolor="#1D4ED8" if _t == "1m" else "#0D111A",
                 color="#F8FAFC",
                 on_click=lambda _, v=_t: set_tf(v),
             )
@@ -662,11 +685,11 @@ async def main(page: ft.Page):
         idx = (TFS.index(state["tf"]) + 1) % len(TFS) if state["tf"] in TFS else 2
         set_tf(TFS[idx])
 
-    tf_btn = ft.ElevatedButton("1m", on_click=toggle_tf, bgcolor="#1E293B", width=64)
+    tf_btn = ft.ElevatedButton("1m", on_click=toggle_tf, bgcolor="#111827", width=64)
 
     page.appbar = ft.AppBar(
         title=ft.Text("Scanner 52", size=16, weight=ft.FontWeight.BOLD),
-        bgcolor="#111622",
+        bgcolor="#090C14",
         actions=[ft.IconButton(ft.icons.BAR_CHART, on_click=show_stats_view), tf_btn],
     )
 
@@ -675,11 +698,12 @@ async def main(page: ft.Page):
         page.run_task(render_tab)
 
     page.navigation_bar = ft.NavigationBar(
-        bgcolor="#111622",
+        bgcolor="#090C14",
+        indicator_color="#DC2626",
         selected_index=0,
         on_change=on_nav,
         destinations=[
-            ft.NavigationBarDestination(icon=ft.icons.BOLT, label="Сигналы"),
+            ft.NavigationBarDestination(icon=ft.icons.BOLT, selected_icon=ft.icons.BOLT, label="Сигналы"),
             ft.NavigationBarDestination(icon=ft.icons.TIMER, label="Pocket"),
             ft.NavigationBarDestination(icon=ft.icons.CURRENCY_EXCHANGE, label="Форекс"),
             ft.NavigationBarDestination(icon=ft.icons.CURRENCY_BITCOIN, label="Крипта"),

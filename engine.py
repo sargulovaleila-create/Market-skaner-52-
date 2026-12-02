@@ -542,6 +542,47 @@ def _get_crypto(symbol: str, tf: str):
     return ohlcv, src, ex_line
 
 
+
+
+def calc_sr_levels(candles: list) -> tuple[float, float]:
+    highs = [c[1] for c in candles]
+    lows = [c[2] for c in candles]
+    piv_h, piv_l = [], []
+    for i in range(2, len(candles) - 2):
+        if highs[i] >= max(highs[i - 2:i + 3]):
+            piv_h.append(highs[i])
+        if lows[i] <= min(lows[i - 2:i + 3]):
+            piv_l.append(lows[i])
+    res_lvl = max(piv_h[-2:]) if piv_h else max(highs)
+    sup_lvl = min(piv_l[-2:]) if piv_l else min(lows)
+    return sup_lvl, res_lvl
+
+def calc_adx(candles: list, period: int = 14) -> float:
+    if len(candles) < period + 2:
+        return 20.0
+    trs, plus_dm, minus_dm = [], [], []
+    for i in range(1, len(candles)):
+        h, l, pc = candles[i][1], candles[i][2], candles[i - 1][3]
+        ph, pl = candles[i - 1][1], candles[i - 1][2]
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        up = h - ph
+        dn = pl - l
+        trs.append(max(1e-9, tr))
+        plus_dm.append(up if (up > dn and up > 0) else 0.0)
+        minus_dm.append(dn if (dn > up and dn > 0) else 0.0)
+    tr_s = sum(trs[-period:])
+    pdi = 100.0 * sum(plus_dm[-period:]) / tr_s
+    mdi = 100.0 * sum(minus_dm[-period:]) / tr_s
+    dx = 100.0 * abs(pdi - mdi) / max(1e-9, pdi + mdi)
+    return round(dx, 1)
+
+def check_round_wall(price: float) -> str:
+    s = f"{price:.5f}".rstrip("0").rstrip(".")
+    digits = s.replace(".", "")
+    if len(digits) >= 4 and digits[-2:] in ("00", "50", "99", "01"):
+        return " | ⚠️ Рядом круглый уровень"
+    return ""
+
 def get_chart_bundle(pair: str, tf: str = "1m"):
     pair = pair.upper()
     ohlcv = []
@@ -584,6 +625,9 @@ def get_chart_bundle(pair: str, tf: str = "1m"):
         "bb_low": bb_low,
         "ema9": ema9,
         "ema21": ema21,
+        "sup_lvl": calc_sr_levels(candles)[0],
+        "res_lvl": calc_sr_levels(candles)[1],
+        "adx": calc_adx(candles),
         "text": text,
         "sig": sig,
     }
@@ -676,7 +720,20 @@ def sniper_filter(pair: str, tf: str, sig: str):
         tags.append("Граница BB")
     if has_div:
         tags.append("RSI Дивергенция!")
-    return True, " | ".join(tags)
+    adx_val = bundle.get("adx", 20.0)
+    sup_l = bundle.get("sup_lvl", l)
+    res_l = bundle.get("res_lvl", h)
+    e9_now, e21_now = bundle["ema9"][-1], bundle["ema21"][-1]
+    if adx_val > 32.0:
+        if sig == "BUY" and e9_now < e21_now:
+            return False, f"Сильный тренд вниз (ADX {adx_val})"
+        if sig == "SELL" and e9_now > e21_now:
+            return False, f"Сильный тренд вверх (ADX {adx_val})"
+    at_sr = (l <= sup_l * 1.0015) if sig == "BUY" else (h >= res_l * 0.9985)
+    if at_sr:
+        tags.append("Уровень S/R!")
+    tags.append(f"ADX {adx_val}")
+    return True, " | ".join(tags) + check_round_wall(cl)
 
 
 def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
