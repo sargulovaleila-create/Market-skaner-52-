@@ -35,7 +35,7 @@ jobs:
 
       - name: Build APK
         run: |
-          flet build apk --project "Market Scanner 52" --org "com.scanner.market52" --permissions android.permission.INTERNET android.permission.VIBRATE
+          flet build apk --project "Market Scanner 52" --org "com.scanner.market52"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
