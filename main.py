@@ -325,7 +325,7 @@ async def main(page: ft.Page):
                     txt, sig = r
                     if sig in ("BUY", "SELL"):
                         score, pct = calc_accuracy(txt)
-                        if score >= 4 or "SUPER SIGNAL" in txt:
+                        if score >= 3 or "SUPER SIGNAL" in txt or "SILNYJ SIGNAL" in txt:
                             candidates.append((pct, score, pair, txt, sig))
 
         if state.get("ssid"):
@@ -339,12 +339,12 @@ async def main(page: ft.Page):
                     txt, sig = r
                     if sig in ("BUY", "SELL"):
                         score, pct = calc_accuracy(txt)
-                        if score >= 4 or "SUPER SIGNAL" in txt:
+                        if score >= 3 or "SUPER SIGNAL" in txt or "SILNYJ SIGNAL" in txt:
                             candidates.append((pct + 1, score, f"PO {nm}", txt, sig))
 
         body_col.controls.pop()
         if not candidates:
-            status_txt.value = "Нет сверхточных входов (фильтр >= 4/5)"
+            status_txt.value = "Нет подтверждённых входов (фильтр >= 3/5 + MTF/BB)"
             body_col.controls.append(
                 ft.Container(
                     content=ft.Text(
@@ -368,7 +368,7 @@ async def main(page: ft.Page):
         candidates.sort(key=pair_rank, reverse=True)
         chosen = None
         filter_note = "MTF + ATR + BB подтверждено"
-        for cand in candidates[:6]:
+        for cand in candidates[:10]:
             c_pct, c_score, c_pair, c_txt, c_sig = cand
             if c_pair.startswith("PO "):
                 chosen = cand
