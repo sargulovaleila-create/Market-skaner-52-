@@ -29,6 +29,81 @@ def calc_accuracy(raw_text: str) -> tuple[int, int]:
     return score, pct
 
 
+import json
+try:
+    import websocket
+except Exception:
+    websocket = None
+
+def _calc_rsi_last(closes: list) -> float:
+    if len(closes) < 15:
+        return 50.0
+    gains, losses = [], []
+    for i in range(1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        gains.append(max(d, 0.0))
+        losses.append(abs(min(d, 0.0)))
+    ag = sum(gains[-14:]) / 14.0
+    al = sum(losses[-14:]) / 14.0
+    return round(100.0 - (100.0 / (1.0 + (ag / al if al != 0 else 100.0))), 1)
+
+def _build_ind_strip(bundle: dict, price_dir: int = 0) -> ft.Container:
+    candles = bundle.get("candles") or []
+    closes = [float(c[3]) for c in candles]
+    last_p = closes[-1] if closes else 0.0
+    rsi_v = _calc_rsi_last(closes)
+    adx_v = bundle.get("adx", 20.0)
+    e9 = bundle["ema9"][-1] if bundle.get("ema9") else last_p
+    e21 = bundle["ema21"][-1] if bundle.get("ema21") else last_p
+    bb_u = bundle["bb_up"][-1] if bundle.get("bb_up") else last_p
+    bb_l = bundle["bb_low"][-1] if bundle.get("bb_low") else last_p
+    sup_l = bundle.get("sup_lvl", last_p)
+    res_l = bundle.get("res_lvl", last_p)
+
+    p_col = "#22C55E" if price_dir > 0 else ("#EF4444" if price_dir < 0 else "#F8FAFC")
+    p_arr = " ▲" if price_dir > 0 else (" ▼" if price_dir < 0 else "")
+    rsi_col = "#EF4444" if rsi_v >= 70 else ("#22C55E" if rsi_v <= 30 else "#93C5FD")
+    adx_col = "#F59E0B" if adx_v >= 28 else "#94A3B8"
+    ema_txt = "EMA9 > 21 ↑" if e9 >= e21 else "EMA9 < 21 ↓"
+    ema_col = "#22C55E" if e9 >= e21 else "#EF4444"
+
+    bb_rng = max(1e-9, bb_u - bb_l)
+    bb_pos = int(max(0, min(100, round((last_p - bb_l) / bb_rng * 100))))
+    bb_txt = f"BB {bb_pos}%" + (" (Верх)" if bb_pos >= 80 else (" (Низ)" if bb_pos <= 20 else ""))
+
+    def chip(lbl: str, val: str, col: str):
+        return ft.Container(
+            content=ft.Column([
+                ft.Text(lbl, size=9, color="#64748B"),
+                ft.Text(val, size=11, weight=ft.FontWeight.BOLD, color=col),
+            ], spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+            bgcolor="#090C14",
+            border=ft.border.all(1, "#1E293B"),
+            border_radius=7,
+            padding=ft.padding.symmetric(horizontal=7, vertical=4),
+            expand=True,
+        )
+
+    fmt = lambda v: f"{v:.5f}" if v < 2 else (f"{v:.3f}" if v < 100 else f"{v:.2f}")
+    return ft.Container(
+        content=ft.Column([
+            ft.Row([
+                chip("LIVE ЦЕНА", f"{fmt(last_p)}{p_arr}", p_col),
+                chip("RSI (14)", f"{rsi_v}", rsi_col),
+                chip("ADX (14)", f"{adx_v}", adx_col),
+            ], spacing=5),
+            ft.Row([
+                chip("ТРЕНД EMA", ema_txt, ema_col),
+                chip("КАНАЛ BB", bb_txt, "#C084FC"),
+                chip("S / R УРОВНИ", f"{fmt(sup_l)} / {fmt(res_l)}", "#38BDF8"),
+            ], spacing=5),
+        ], spacing=5),
+        bgcolor="#070A10",
+        border=ft.border.all(1, "#172033"),
+        border_radius=10,
+        padding=6,
+    )
+
 def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
     candles = bundle.get("candles") or []
     if not candles:
@@ -91,8 +166,11 @@ def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -
     if res_lvl and lo <= res_lvl <= hi:
         ry = y_of(res_lvl)
         shapes.append(cv.Line(8, ry, width - 8, ry, paint=ft.Paint(color="#EF4444AA", stroke_width=1.3)))
-    ly = y_of(candles[-1][3])
-    shapes.append(cv.Line(8, ly, width - 8, ly, paint=ft.Paint(color="#38BDF888", stroke_width=1.0)))
+    last_c = candles[-1]
+    ly = y_of(last_c[3])
+    live_col = "#22C55E" if last_c[3] >= last_c[0] else "#EF4444"
+    shapes.append(cv.Line(8, ly, width - 8, ly, paint=ft.Paint(color=live_col + "AA", stroke_width=1.2)))
+    shapes.append(cv.Circle(width - 10, ly, 3.5, paint=ft.Paint(color=live_col)))
     return cv.Canvas(shapes, width=width, height=height)
 
 
@@ -305,11 +383,64 @@ async def main(page: ft.Page):
                 except Exception:
                     pass
 
+    rt_refs = {"bundle": None, "canvas": None, "ind_box": None, "pair": None, "tf": None, "last_p": None, "ws": None}
+
+    def _apply_live_tick(new_price: float):
+        b = rt_refs.get("bundle")
+        cnv = rt_refs.get("canvas")
+        ibox = rt_refs.get("ind_box")
+        if not b or not cnv or not ibox or not b.get("candles"):
+            return
+        prev_p = rt_refs["last_p"] or new_price
+        p_dir = 1 if new_price > prev_p else (-1 if new_price < prev_p else 0)
+        rt_refs["last_p"] = new_price
+
+        sec_map = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}
+        per = sec_map.get(rt_refs.get("tf", "1m"), 60)
+        cur_bucket = int(time.time()) // per
+        candles = b["candles"]
+        last_c = list(candles[-1])
+
+        if rt_refs.get("bucket") != cur_bucket:
+            rt_refs["bucket"] = cur_bucket
+            candles.append([new_price, new_price, new_price, new_price])
+            if len(candles) > 45:
+                candles.pop(0)
+        else:
+            last_c[1] = max(float(last_c[1]), new_price)
+            last_c[2] = min(float(last_c[2]), new_price)
+            last_c[3] = new_price
+            candles[-1] = last_c
+
+        closes = [float(c[3]) for c in candles]
+        if len(closes) >= 20:
+            sma20 = sum(closes[-20:]) / 20.0
+            std20 = (sum((x - sma20) ** 2 for x in closes[-20:]) / 19.0) ** 0.5
+            b["bb_mid"][-1] = sma20
+            b["bb_up"][-1] = sma20 + 2.0 * std20
+            b["bb_low"][-1] = sma20 - 2.0 * std20
+        if b.get("ema9"):
+            b["ema9"][-1] = new_price * (2.0 / 10.0) + b["ema9"][-1] * (1.0 - 2.0 / 10.0)
+        if b.get("ema21"):
+            b["ema21"][-1] = new_price * (2.0 / 22.0) + b["ema21"][-1] * (1.0 - 2.0 / 22.0)
+
+        w = min(360, (page.width or 360) - 44)
+        fresh_cnv = build_candle_canvas(b, width=w, height=195)
+        cnv.shapes = fresh_cnv.shapes
+        ibox.content = _build_ind_strip(b, p_dir).content
+
     async def open_asset(pair: str, silent: bool = False):
         state["live_pair"] = pair
         state["live_on"] = True
+        if rt_refs.get("ws"):
+            try:
+                rt_refs["ws"].close()
+            except Exception:
+                pass
+            rt_refs["ws"] = None
+
         if not silent:
-            status_txt.value = f"Загрузка LIVE-графика {pair} ({state['tf']})..."
+            status_txt.value = f"Подключение REAL-TIME потока {pair} ({state['tf']})..."
             page.update()
         bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
         if state["live_pair"] != pair or not state["live_on"]:
@@ -317,42 +448,113 @@ async def main(page: ft.Page):
         body_col.controls.clear()
         quick_pairs = ["BTC", "ETH", "ZOLOTO", "EURUSD", "GBPUSD", "USDJPY", "BRENT"]
         q_row = ft.Row(
-            [
-                ft.ElevatedButton(
-                    qp,
-                    height=30,
-                    bgcolor="#1D4ED8" if qp == pair else "#0D111A",
-                    color="#FFFFFF",
-                    on_click=lambda _, x=qp: page.run_task(open_asset, x),
-                )
-                for qp in quick_pairs
-            ],
+            [ft.ElevatedButton(qp, height=30, bgcolor="#1D4ED8" if qp == pair else "#0D111A", color="#FFFFFF", on_click=lambda _, x=qp: page.run_task(open_asset, x)) for qp in quick_pairs],
             spacing=5,
             scroll=ft.ScrollMode.AUTO,
         )
         bal_val = state["bank"].get("balance", 100.0)
         top_actions = ft.Row([
             ft.ElevatedButton(f"💰 ${bal_val}", bgcolor="#111827", on_click=show_stats_view),
-            ft.ElevatedButton(
-                "🎯 НАЙТИ СИГНАЛ",
-                bgcolor="#1D4ED8",
-                color="#FFFFFF",
-                on_click=lambda _: page.run_task(scan_top_signals, True),
-            ),
+            ft.ElevatedButton("🎯 НАЙТИ СИГНАЛ", bgcolor="#1D4ED8", color="#FFFFFF", on_click=lambda _: page.run_task(scan_top_signals, True)),
         ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         body_col.controls.extend([top_actions, q_row])
+
         if not bundle:
+            rt_refs["bundle"] = None
             body_col.controls.append(ft.Text(f"Нет данных по {pair}", color="#EF4444"))
         else:
-            body_col.controls.append(make_card(f"LIVE • {pair} ({state['tf']})", bundle["text"], bundle["sig"], bundle))
-        status_txt.value = f"🟢 LIVE: {pair} ({state['tf']}) • Баланс: ${bal_val}"
+            sec_map = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}
+            per = sec_map.get(state["tf"], 60)
+            w = min(360, (page.width or 360) - 44)
+            cnv = build_candle_canvas(bundle, width=w, height=195)
+            ibox = _build_ind_strip(bundle, 0)
+            rt_refs.update({"bundle": bundle, "canvas": cnv, "ind_box": ibox, "pair": pair, "tf": state["tf"], "last_p": bundle["candles"][-1][3], "bucket": int(time.time()) // per})
+            sig_type = bundle.get("sig")
+            b_col = "#2563EB" if sig_type == "BUY" else ("#EF4444" if sig_type == "SELL" else "#1E293B")
+            chart_card = ft.Container(
+                content=ft.Column([
+                    ft.Row([
+                        ft.Row([ft.Container(width=8, height=8, border_radius=4, bgcolor="#22C55E"), ft.Text(f"REAL-TIME • {pair} ({state['tf']})", size=14, weight=ft.FontWeight.BOLD, color="#F8FAFC")], spacing=6),
+                        ft.Container(content=ft.Text(sig_type or "LIVE STREAM", size=10, weight=ft.FontWeight.BOLD, color="#FFFFFF"), bgcolor=b_col, padding=ft.padding.symmetric(horizontal=8, vertical=3), border_radius=7),
+                    ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                    cnv,
+                    ft.Text("Свечи | Синий: BB(20,2) | Жёлтый: EMA9 | Фиол: EMA21", size=9, color="#64748B"),
+                    ibox,
+                    ft.Text(clean_html(bundle["text"]), size=11, color="#CBD5E1", selectable=True),
+                ], spacing=7),
+                bgcolor="#0D111A",
+                border=ft.border.all(1.5, b_col),
+                border_radius=14,
+                padding=11,
+            )
+            body_col.controls.append(chart_card)
+        status_txt.value = f"⚡ REAL-TIME: {pair} ({state['tf']}) • Баланс: ${bal_val}"
         page.update()
 
     async def live_chart_loop():
+        loop = asyncio.get_running_loop()
+        last_ui_push = 0.0
+
+        def push_tick_safe(price_val: float):
+            nonlocal last_ui_push
+            now_t = time.time()
+            if now_t - last_ui_push < 0.08:
+                return
+            last_ui_push = now_t
+            try:
+                _apply_live_tick(price_val)
+                page.update()
+            except Exception:
+                pass
+
+        def crypto_ws_worker(sym: str, pair_guard: str):
+            if not websocket:
+                return
+            s_low = sym.lower() + "usdt"
+            urls = [f"wss://://binance.com{s_low}@aggTrade", f"wss://stream.binance.us:9443/ws/{s_low}@aggTrade"]
+            for u in urls:
+                if not state["live_on"] or state["live_pair"] != pair_guard:
+                    return
+                ws = None
+                try:
+                    ws = websocket.create_connection(u, timeout=4)
+                    ws.settimeout(5)
+                    rt_refs["ws"] = ws
+                    while state["live_on"] and state["live_pair"] == pair_guard:
+                        raw = ws.recv()
+                        if not raw:
+                            continue
+                        d = json.loads(raw)
+                        p_str = d.get("p")
+                        if p_str:
+                            loop.call_soon_threadsafe(push_tick_safe, float(p_str))
+                except Exception:
+                    continue
+                finally:
+                    if ws:
+                        try:
+                            ws.close()
+                        except Exception:
+                            pass
+
         while True:
-            await asyncio.sleep(5)
-            if state["live_on"] and state["live_pair"]:
-                await open_asset(state["live_pair"], silent=True)
+            if not state["live_on"] or not state["live_pair"] or not rt_refs.get("bundle"):
+                await asyncio.sleep(0.25)
+                continue
+            pair = state["live_pair"]
+            if pair in engine.CRYPTO_MAP and websocket:
+                sym = engine.CRYPTO_MAP[pair]
+                await asyncio.to_thread(crypto_ws_worker, sym, pair)
+                await asyncio.sleep(0.3)
+            else:
+                try:
+                    ext = await asyncio.to_thread(engine._get_extra_prices, pair)
+                    vals = [float(v) for v in (ext or {}).values() if v]
+                    if vals and state["live_on"] and state["live_pair"] == pair:
+                        push_tick_safe(vals[0])
+                except Exception:
+                    pass
+                await asyncio.sleep(0.25)
 
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
@@ -728,6 +930,53 @@ async def main(page: ft.Page):
         ],
     )
 
+    splash_logo = ft.Container(
+        content=ft.Image(src="icon.png", width=96, height=96, border_radius=24),
+        border=ft.border.all(2, "#1D4ED8"),
+        border_radius=26,
+        shadow=ft.BoxShadow(blur_radius=28, color="#1D4ED888"),
+        scale=0.65,
+        opacity=0.0,
+        animate_scale=ft.Animation(650, ft.AnimationCurve.EASE_OUT_BACK),
+        animate_opacity=ft.Animation(550, ft.AnimationCurve.EASE_OUT),
+    )
+    splash_hi = ft.Text("Привет, Ruslan", size=26, weight=ft.FontWeight.BOLD, color="#F8FAFC", opacity=0.0, animate_opacity=ft.Animation(600, ft.AnimationCurve.EASE_IN_OUT))
+    splash_sub = ft.Text("SCANNER 52 PRO • REAL-TIME ENGINE", size=11, weight=ft.FontWeight.BOLD, color="#EF4444", opacity=0.0, animate_opacity=ft.Animation(600, ft.AnimationCurve.EASE_IN_OUT))
+    splash_bar = ft.ProgressBar(width=220, value=0.1, color="#1D4ED8", bgcolor="#111827")
+    splash_step = ft.Text("Инициализация ядра...", size=11, color="#94A3B8")
+
+    splash_screen = ft.Container(
+        content=ft.Column([splash_logo, ft.Container(height=10), splash_hi, splash_sub, ft.Container(height=16), splash_bar, splash_step], alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=6),
+        bgcolor="#050608", expand=True, alignment=ft.alignment.center, opacity=1.0, animate_opacity=ft.Animation(450, ft.AnimationCurve.EASE_OUT),
+    )
+
+    page.navigation_bar.visible = False
+    page.appbar.visible = False
+    page.add(splash_screen)
+    page.update()
+
+    await asyncio.sleep(0.1)
+    splash_logo.scale = 1.0
+    splash_logo.opacity = 1.0
+    splash_hi.opacity = 1.0
+    splash_sub.opacity = 1.0
+    splash_bar.value = 0.5
+    splash_step.value = "Подключение криптобирж и Swissquote..."
+    page.update()
+
+    await asyncio.sleep(0.65)
+    splash_bar.value = 1.0
+    splash_step.value = "Запуск Real-Time графика..."
+    page.update()
+
+    await asyncio.sleep(0.45)
+    splash_screen.opacity = 0.0
+    page.update()
+    await asyncio.sleep(0.35)
+
+    page.controls.clear()
+    page.appbar.visible = True
+    page.navigation_bar.visible = True
     page.add(tf_row, status_txt, body_col)
     page.run_task(live_chart_loop)
     page.run_task(candle_timer_loop)
