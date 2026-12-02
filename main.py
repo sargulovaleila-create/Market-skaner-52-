@@ -1017,12 +1017,20 @@ async def main(page: ft.Page):
         while True:
             try:
                 plist = list(engine.ALL_PAIRS)
+                if state.get("ssid"):
+                    plist.extend(list(po_engine.PO_OTC_PAIRS.keys()))
                 if not plist:
                     await asyncio.sleep(10)
                     continue
                 batch = [plist[(idx + k) % len(plist)] for k in range(4)]
                 idx = (idx + 4) % len(plist)
-                res_list = await asyncio.gather(*(asyncio.to_thread(engine.analyze_pretty, pr, state["tf"]) for pr in batch), return_exceptions=True)
+
+                def _eval_radar_pair(pr_name: str):
+                    if pr_name.startswith("OTC:") or pr_name in po_engine.PO_OTC_PAIRS:
+                        return po_engine.analyze_po_otc(pr_name, state.get("ssid", ""), state["tf"])
+                    return engine.analyze_pretty(pr_name, state["tf"])
+
+                res_list = await asyncio.gather(*(asyncio.to_thread(_eval_radar_pair, pr) for pr in batch), return_exceptions=True)
                 now_t = time.time()
                 for pr, r in zip(batch, res_list):
                     if not r or isinstance(r, Exception):
@@ -1036,7 +1044,10 @@ async def main(page: ft.Page):
                     last_seen = radar_state["seen"].get(f"{pr}_{sig}", 0)
                     if now_t - last_seen < 300:
                         continue
-                    ok_f, reason = await asyncio.to_thread(engine.sniper_filter, pr, state["tf"], sig)
+                    if pr.startswith("OTC:") or pr in po_engine.PO_OTC_PAIRS:
+                        ok_f, reason = True, "Pocket Option OTC поток подтверждён"
+                    else:
+                        ok_f, reason = await asyncio.to_thread(engine.sniper_filter, pr, state["tf"], sig)
                     if not ok_f:
                         continue
                     radar_state["seen"][f"{pr}_{sig}"] = now_t
