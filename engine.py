@@ -552,7 +552,7 @@ def get_chart_bundle(pair: str, tf: str = "1m"):
         ohlcv, _ = _get_forex(tk, fx_tf)
         if len(ohlcv) < 30 and pair == "BRENT":
             ohlcv, _ = _get_forex("BNO", fx_tf)
-    if len(ohlcv) < 25:
+    if len(ohlcv) < 10:
         return None
     candles = ohlcv[-45:]
     closes = [c[3] for c in ohlcv]
