@@ -101,11 +101,7 @@ async def main(page: ft.Page):
     page.padding = 10
 
     haptic = ft.HapticFeedback()
-    beep_audio = ft.Audio(
-        src="https://google.com",
-        autoplay=False,
-    )
-    page.overlay.extend([haptic, beep_audio])
+    page.overlay.append(haptic)
 
     saved_stats = await page.client_storage.get_async("win_stats") or {
         "wins": 0,
@@ -168,7 +164,6 @@ async def main(page: ft.Page):
     def notify_signal():
         try:
             haptic.vibrate()
-            beep_audio.play()
         except Exception:
             pass
         page.snack_bar = ft.SnackBar(
