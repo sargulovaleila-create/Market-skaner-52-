@@ -554,7 +554,7 @@ async def main(page: ft.Page):
                 p_val = await asyncio.to_thread(engine.get_realtime_tick, pair)
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
-                await asyncio.sleep(0.7)
+                await asyncio.sleep(0.25)
 
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
@@ -1076,7 +1076,7 @@ async def main(page: ft.Page):
 
     page.add(tf_row, radar_box, status_txt, body_col)
     page.run_task(live_chart_loop)
-    page.run_task(candle_timer_loop)
+    # page.run_task(candle_timer_loop) disabled for fast PO live
     page.run_task(outcome_checker_loop)
     if state.get("ssid"): po_engine.ensure_po_stream(state["ssid"])
 
