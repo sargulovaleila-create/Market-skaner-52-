@@ -60,8 +60,10 @@ def _subscribe_asset(asset: str):
         if ws and PO_STATE.get("connected") and PO_STATE.get("cur_asset") != asset:
             PO_STATE["cur_asset"] = asset
             try:
+                now_i = int(time.time())
                 ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
                 ws.send(f'42["subscribeSymbol","{asset}"]')
+                ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{now_i},"offset":3600,"period":60}}]')
             except Exception: pass
 
 def _po_stream_loop():
