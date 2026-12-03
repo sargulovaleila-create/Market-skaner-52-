@@ -76,16 +76,9 @@ def _record_tick(sym: str, ts: float, val: float):
 def _subscribe_asset(asset: str):
     if not asset:
         return
-    prev = PO_STATE.get("cur_asset")
-    PO_STATE["cur_asset"] = asset
-    ws = PO_STATE.get("ws")
-    if ws and PO_STATE.get("connected") and prev != asset:
-        try:
-            _ts_now = int(time.time())
-            ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
-            ws.send(f'42["subscribeSymbol","{asset}"]')
-        except Exception:
-            pass
+    if PO_STATE.get("cur_asset") != asset:
+        PO_STATE["cur_asset"] = asset
+        PO_STATE["pending_sub"] = asset
 
 def _po_stream_loop():
     d = chr(46)
@@ -146,6 +139,13 @@ def _po_stream_loop():
             last_ping = time.time()
             while PO_STATE.get("ssid") == raw_ssid:
                 try:
+                    pend = PO_STATE.pop("pending_sub", None)
+                    if pend and PO_STATE.get("connected"):
+                        try:
+                            ws.send(f'42["changeSymbol",{{"asset":"{pend}","period":60}}]')
+                            ws.send(f'42["subscribeSymbol","{pend}"]')
+                        except Exception:
+                            pass
                     pkt = ws.recv()
                 except websocket.WebSocketTimeoutException:
                     if time.time() - last_ping > 12.0:
@@ -158,6 +158,8 @@ def _po_stream_loop():
                     if pkt[:1] not in (b"[", b"{", b"0", b"2", b"3"):
                         try:
                             pkt = zlib.decompress(pkt)
+                        except websocket.WebSocketTimeoutException:
+                            continue
                         except Exception:
                             pass
                     json_part = pkt.decode("utf-8", errors="ignore")
