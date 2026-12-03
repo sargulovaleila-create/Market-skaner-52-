@@ -484,7 +484,11 @@ async def main(page: ft.Page):
             sec_map = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}
             per = sec_map.get(state["tf"], 60)
             w = min(360, (page.width or 360) - 44)
-            cnv = build_candle_canvas(bundle, width=w, height=195)
+            if bundle.get("candles") and max(c[1] for c in bundle["candles"]) == min(c[2] for c in bundle["candles"]):
+            _b0 = bundle["candles"][-1][3]
+            bundle["candles"][-1][1] = _b0 + 0.00001
+            bundle["candles"][-1][2] = _b0 - 0.00001
+        cnv = build_candle_canvas(bundle, width=w, height=195)
             ibox = _build_ind_strip(bundle, 0)
             rt_refs.update({"bundle": bundle, "canvas": cnv, "ind_box": ibox, "pair": pair, "tf": state["tf"], "last_p": bundle["candles"][-1][3], "bucket": int(time.time()) // per})
             sig_type = bundle.get("sig")
