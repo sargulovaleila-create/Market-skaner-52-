@@ -252,6 +252,11 @@ def _po_stream_loop():
                         PO_OTC_PAIRS.update(new_otc)
                     if new_real:
                         PO_REAL_MAP.update(new_real)
+                elif isinstance(pl, list) and len(pl) == 3 and isinstance(pl[0], str) and isinstance(pl[1], (int, float, str)) and isinstance(pl[2], (int, float, str)):
+                    try:
+                        _record_tick(str(pl[0]), float(pl[1]), float(pl[2]))
+                    except Exception:
+                        pass
                 elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateStream" and isinstance(pl[1], list):
                     for tick in pl[1]:
                         if isinstance(tick, list) and len(tick) >= 3:
