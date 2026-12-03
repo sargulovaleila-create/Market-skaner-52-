@@ -178,7 +178,7 @@ def _po_stream_loop():
                     pl = json.loads(json_part)
                 except Exception:
                     continue
-                if not subscribed and ((isinstance(pl, list) and len(pl) >= 1 and pl[0] == "successauth") or (isinstance(pl, dict) and "uid" in pl)):
+                if not subscribed and isinstance(pl, dict) and ("id" in pl or "uid" in pl):
                     subscribed = True
                     PO_STATE["connected"] = True
                     PO_STATE["status"] = "PO LIVE"
@@ -218,7 +218,7 @@ def _po_stream_loop():
                             PO_OTC_PAIRS.update(new_otc)
                         if new_real:
                             PO_REAL_MAP.update(new_real)
-                        if not subscribed:
+                        if False and not subscribed:
                             subscribed = True
                             PO_STATE["connected"] = True
                             PO_STATE["status"] = "PO LIVE"
