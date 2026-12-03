@@ -242,7 +242,7 @@ def _po_stream_loop():
                             else:
                                 new_real[lbl] = sym
                             try:
-                                ws.send(f'42["subscribeSymbol","{sym}"]')
+                                pass
                             except Exception:
                                 pass
                     if new_otc:
