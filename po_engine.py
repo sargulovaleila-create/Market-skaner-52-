@@ -138,8 +138,11 @@ async def _po_async_worker():
                 subscribed = False
 
                 while PO_STATE.get("ssid"):
-                    pend = PO_STATE.pop("pending_sub", None)
-                    if pend and PO_STATE.get("connected"):
+                    if subscribed and PO_STATE.get("connected") and PO_STATE.get("pending_sub"):
+                        pend = PO_STATE.pop("pending_sub", None)
+                    else:
+                        pend = None
+                    if pend:
                         try:
                             await ws.send(f'42["changeSymbol",{{"asset":"{pend}","period":60}}]')
                             await ws.send(f'42["subscribeSymbol","{pend}"]')

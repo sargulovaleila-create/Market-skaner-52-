@@ -1042,7 +1042,7 @@ async def main(page: ft.Page):
                 plist = list(engine.ALL_PAIRS)
                 if state.get("ssid"):
                     po_engine.ensure_po_stream(state["ssid"])
-                    plist = list(po_engine.PO_OTC_PAIRS.keys()) + list(po_engine.PO_REAL_MAP.keys()) + plist
+                    plist = ([state.get("po_selected")] if state.get("po_selected") else []) + plist
                 if not plist:
                     await asyncio.sleep(3)
                     continue
