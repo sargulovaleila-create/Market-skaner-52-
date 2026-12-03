@@ -44,8 +44,7 @@ for _raw_sym, _nice in SPECIAL_NAMES.items():
     PO_OTC_PAIRS[f"OTC: {_nice}"] = f"{_raw_sym}_otc"
 
 LIVE_TICKS = {}
-LIVE_PAYOUTS = {k: 92 for k in PO_OTC_PAIRS}
-LIVE_PAYOUTS.update({k: 82 for k in PO_REAL_MAP})
+LIVE_PAYOUTS = {}
 PO_STATE = {"ssid": (os.environ.get("PO_SSID") or os.environ.get("PO-SSID") or next((v for k, v in os.environ.items() if "SSID" in k.upper()), "")).strip(), "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
 
 def _normalize_ssid(raw_ssid: str) -> str:
@@ -113,19 +112,39 @@ def _po_stream_loop():
                 try: ws.send(f'42["subscribeSymbol","{s_item}"]')
                 except Exception: break
             last_ping = time.time()
+            pending_bin_ev = None
             while PO_STATE.get("ssid") == raw_ssid:
-                try: pkt = ws.recv()
+                try:
+                    pkt = ws.recv()
                 except websocket.WebSocketTimeoutException:
                     if time.time() - last_ping > 12.0: ws.send("2"); last_ping = time.time()
                     continue
-                if isinstance(pkt, bytes): pkt = pkt.decode("utf-8", errors="ignore")
                 if not pkt: continue
-                if pkt == "2": ws.send("3"); last_ping = time.time(); continue
-                if not pkt.startswith("42"): continue
-                try: payload = json.loads(pkt[2:])
-                except Exception: continue
-                if not isinstance(payload, list) or len(payload) < 2: continue
-                ev, data = payload[0], payload[1]; now_ts = time.time()
+                if isinstance(pkt, bytes):
+                    if not pending_bin_ev: continue
+                    try:
+                        data = json.loads(pkt.decode("utf-8", errors="ignore"))
+                        ev = pending_bin_ev
+                    except Exception:
+                        pending_bin_ev = None
+                        continue
+                    pending_bin_ev = None
+                    now_ts = time.time()
+                else:
+                    if pkt == "2": ws.send("3"); last_ping = time.time(); continue
+                    if pkt.startswith("451-"):
+                        try:
+                            hdr = json.loads(pkt[4:])
+                            if isinstance(hdr, list) and hdr:
+                                pending_bin_ev = hdr[0]
+                        except Exception:
+                            pending_bin_ev = None
+                        continue
+                    if not pkt.startswith("42"): continue
+                    try: payload = json.loads(pkt[2:])
+                    except Exception: continue
+                    if not isinstance(payload, list) or len(payload) < 2: continue
+                    ev, data = payload[0], payload[1]; now_ts = time.time()
                 if ev == "updateAssets" and isinstance(data, list):
                     for item in data:
                         if not isinstance(item, list) or len(item) < 6: continue
