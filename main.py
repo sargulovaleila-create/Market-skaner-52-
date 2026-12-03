@@ -1119,4 +1119,17 @@ async def _keep_alive_loop():
     await render_tab()
 
 
-import os; ft.app(target=main, assets_dir="assets", view=ft.AppView.WEB_BROWSER, host="0.0.0.0", port=int(os.environ.get("PORT", 8550)))
+import os
+
+async def _self_keepalive_loop():
+    import urllib.request
+    ext_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+    while True:
+        await asyncio.sleep(240)
+        if ext_url:
+            try:
+                await asyncio.to_thread(urllib.request.urlopen, ext_url, timeout=10)
+            except Exception:
+                pass
+
+ft.app(target=main, assets_dir="assets", view=ft.AppView.WEB_BROWSER, host="0.0.0.0", port=int(os.environ.get("PORT", 8550)))

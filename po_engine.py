@@ -94,6 +94,7 @@ async def _po_async_worker():
         "wss://api-us-north.po.market/socket.io/?EIO=4&transport=websocket",
     ]
     idx = 0
+    last_good_url = None
     while True:
         ssid = (PO_STATE.get("ssid") or "").strip().strip("'")
         if ssid.startswith('"') and ssid.endswith('"') and not ssid.startswith("42"):
@@ -118,7 +119,10 @@ async def _po_async_worker():
             auth_msg = f'42["auth",{{"session":{json.dumps(ssid)},"isDemo":1,"uid":0,"platform":2}}]'
 
         ordered = urls if is_demo else (urls[1:] + urls[:1])
-        url = ordered[idx % len(ordered)]
+        if last_good_url and (idx % 4 != 0):
+            url = last_good_url
+        else:
+            url = ordered[idx % len(ordered)]
         idx += 1
 
         try:
@@ -188,7 +192,7 @@ async def _po_async_worker():
                     ):
                         subscribed = True
                         PO_STATE["connected"] = True
-                        PO_STATE["status"] = "PO LIVE"
+                        PO_STATE["status"] = "PO LIVE"; last_good_url = url
                         cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
                         if cur_a == "AEDCNY_otc":
                             cur_a = "EURUSD_otc"
@@ -227,7 +231,7 @@ async def _po_async_worker():
                         if new_pay:
                             LIVE_PAYOUTS.update(new_pay)
                         PO_STATE["connected"] = True
-                        PO_STATE["status"] = "PO LIVE"
+                        PO_STATE["status"] = "PO LIVE"; last_good_url = url
 
                     elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateStream" and isinstance(pl[1], list):
                         for item in pl[1]:
