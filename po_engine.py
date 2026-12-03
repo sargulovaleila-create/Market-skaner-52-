@@ -6,27 +6,42 @@ import time
 import websocket
 from engine import analyze_pretty, analyze_full, calc_ema, fmt_p
 
-PO_REAL_MAP = {
-    "PO: EUR/USD": "EURUSD", "PO: GBP/USD": "GBPUSD", "PO: USD/JPY": "USDJPY",
-    "PO: AUD/USD": "AUDUSD", "PO: USD/CAD": "USDCAD", "PO: EUR/JPY": "EURJPY",
-    "PO: GBP/JPY": "GBPJPY", "PO: USD/CHF": "USDCHF", "PO: ZOLOTO": "XAUUSD",
-    "PO: BTC": "BTCUSD", "PO: ETH": "ETHUSD",
+SPECIAL_NAMES = {
+    "XAUUSD": "ЗОЛОТО (XAU/USD)", "XAGUSD": "СЕРЕБРО (XAG/USD)",
+    "USCrude": "НЕФТЬ WTI", "UKBrent": "НЕФТЬ BRENT", "XNGUSD": "ГАЗ (NGAS)",
+    "BTCUSD": "BTC", "ETHUSD": "ETH", "SOLUSD": "SOL", "TONUSD": "TON",
+    "XRPUSD": "XRP", "DOGEUSD": "DOGE", "LTCUSD": "LTC", "BNBUSD": "BNB",
+    "ADAUSD": "ADA", "AVAXUSD": "AVAX", "DOTUSD": "DOT", "LINKUSD": "LINK",
+    "#AAPL": "APPLE (#AAPL)", "#TSLA": "TESLA (#TSLA)", "#MSFT": "MICROSOFT (#MSFT)",
+    "#AMZN": "AMAZON (#AMZN)", "#NVDA": "NVIDIA (#NVDA)", "#META": "META (#META)",
+    "#NFLX": "NETFLIX (#NFLX)", "#BA": "BOEING (#BA)", "#INTC": "INTEL (#INTC)",
+    "#MCD": "MCDONALDS (#MCD)", "#PFE": "PFIZER (#PFE)", "#JNJ": "J&J (#JNJ)",
+    "#V": "VISA (#V)", "#BABA": "ALIBABA (#BABA)", "#XOM": "EXXON (#XOM)",
+    "#CSCO": "CISCO (#CSCO)", "#AXP": "AMEX (#AXP)",
 }
 
-PO_OTC_PAIRS = {
-    "OTC: EUR/USD": "EURUSD_otc", "OTC: GBP/USD": "GBPUSD_otc", "OTC: USD/JPY": "USDJPY_otc",
-    "OTC: AUD/USD": "AUDUSD_otc", "OTC: USD/CAD": "USDCAD_otc", "OTC: USD/CHF": "USDCHF_otc",
-    "OTC: NZD/USD": "NZDUSD_otc", "OTC: EUR/JPY": "EURJPY_otc", "OTC: GBP/JPY": "GBPJPY_otc",
-    "OTC: AUD/JPY": "AUDJPY_otc", "OTC: CAD/JPY": "CADJPY_otc", "OTC: CHF/JPY": "CHFJPY_otc",
-    "OTC: NZD/JPY": "NZDJPY_otc", "OTC: EUR/GBP": "EURGBP_otc", "OTC: EUR/AUD": "EURAUD_otc",
-    "OTC: EUR/CAD": "EURCAD_otc", "OTC: EUR/CHF": "EURCHF_otc", "OTC: EUR/NZD": "EURNZD_otc",
-    "OTC: GBP/AUD": "GBPAUD_otc", "OTC: GBP/CAD": "GBPCAD_otc", "OTC: GBP/CHF": "GBPCHF_otc",
-    "OTC: AUD/CAD": "AUDCAD_otc", "OTC: AUD/CHF": "AUDCHF_otc", "OTC: AUD/NZD": "AUDNZD_otc",
-    "OTC: ZOLOTO": "XAUUSD_otc", "OTC: SEREBRO": "XAGUSD_otc", "OTC: BRENT": "UKBrent_otc",
-    "OTC: WTI": "USCrude_otc", "OTC: BTC": "BTCUSD_otc", "OTC: ETH": "ETHUSD_otc",
-    "OTC: SOL": "SOLUSD_otc", "OTC: TON": "TONUSD_otc", "OTC: XRP": "XRPUSD_otc",
-    "OTC: DOGE": "DOGEUSD_otc",
-}
+_FX_LIST = [
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
+    "EURJPY", "GBPJPY", "EURGBP", "AUDCAD", "AUDCHF", "AUDJPY", "AUDNZD",
+    "CADCHF", "CADJPY", "CHFJPY", "EURAUD", "EURCAD", "EURCHF", "EURNZD",
+    "GBPAUD", "GBPCAD", "GBPCHF", "GBPNZD", "NZDCAD", "NZDCHF", "NZDJPY",
+    "AEDCNY", "BHDCNY", "JODCNY", "OMRCNY", "QARCNY", "SARCNY",
+    "USDRUB", "EURRUB", "USDTRY", "USDINR", "USDBRL", "USDIDR", "USDPKR",
+    "USDBDT", "USDVND", "USDEGP", "USDCLP", "USDCOP", "USDMXN", "USDSGD",
+    "USDTHB", "USDZAR", "USDCNH", "EURHUF", "EURPLN", "USDNOK", "USDSEK",
+]
+
+PO_REAL_MAP = {}
+PO_OTC_PAIRS = {}
+
+for _fx in _FX_LIST:
+    _pair_lbl = f"{_fx[:3]}/{_fx[3:]}"
+    PO_REAL_MAP[f"PO: {_pair_lbl}"] = _fx
+    PO_OTC_PAIRS[f"OTC: {_pair_lbl}"] = f"{_fx}_otc"
+
+for _raw_sym, _nice in SPECIAL_NAMES.items():
+    PO_REAL_MAP[f"PO: {_nice}"] = _raw_sym
+    PO_OTC_PAIRS[f"OTC: {_nice}"] = f"{_raw_sym}_otc"
 
 LIVE_TICKS = {}
 LIVE_PAYOUTS = {}
@@ -38,10 +53,14 @@ def _normalize_ssid(raw_ssid: str) -> str:
     return s if s.startswith("42[") else f'42["auth",{{"session":"{s}","isDemo":1,"uid":0,"platform":2}}]'
 
 def _format_label(sym: str) -> str:
-    if sym.endswith("_otc"):
-        b = sym[:-4]
-        return f"OTC: {b[:3]}/{b[3:]}" if len(b) == 6 and b.isalpha() else f"OTC: {b}"
-    return f"PO: {sym[:3]}/{sym[3:]}" if len(sym) == 6 and sym.isalpha() else f"PO: {sym}"
+    is_otc = sym.endswith("_otc")
+    b = sym[:-4] if is_otc else sym
+    pref = "OTC" if is_otc else "PO"
+    if b in SPECIAL_NAMES:
+        return f"{pref}: {SPECIAL_NAMES[b]}"
+    if len(b) == 6 and b.isalpha():
+        return f"{pref}: {b[:3]}/{b[3:]}"
+    return f"{pref}: {b}"
 
 def _record_tick(sym: str, ts: float, val: float):
     if not sym or val <= 0: return
@@ -79,7 +98,7 @@ def _po_stream_loop():
         ws = None
         try:
             PO_STATE["status"] = "Подключение..."
-            ws = websocket.create_connection(f"wss://{host}/socket.io/?EIO=4&transport=websocket", timeout=4.0, origin="https://pocketoption.com", header=["User-Agent: Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"])
+            ws = websocket.create_connection(f"wss://{host}/socket.io/?EIO=4&transport=websocket", timeout=1.5, origin="https://pocketoption.com", header=["User-Agent: Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"])
             ws.settimeout(1.5)
             if str(ws.recv()).startswith("0"): ws.send("40")
             t0 = time.time(); ok = False
@@ -135,7 +154,7 @@ def _po_stream_loop():
             if ws:
                 try: ws.close()
                 except Exception: pass
-            time.sleep(1.5)
+            time.sleep(0.5)
 
 def ensure_po_stream(ssid: str):
     clean = (ssid or "").strip()
