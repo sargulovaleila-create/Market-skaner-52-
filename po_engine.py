@@ -1,3 +1,5 @@
+import websockets
+import asyncio
 import zlib
 import json
 import math
@@ -76,236 +78,179 @@ def _record_tick(sym: str, ts: float, val: float):
 def _subscribe_asset(asset: str):
     if not asset:
         return
-    if PO_STATE.get("cur_asset") != asset:
-        PO_STATE["cur_asset"] = asset
-        PO_STATE["pending_sub"] = asset
+    PO_STATE["cur_asset"] = asset
+    PO_STATE["pending_sub"] = asset
 
-def _po_stream_loop():
-    d = chr(46)
-    real_hosts = [
-        d.join(["api-sc", "po", "market"]),
-        d.join(["api-c", "po", "market"]),
-        d.join(["api-fin", "po", "market"]),
-        d.join(["api-fr", "po", "market"]),
-        d.join(["api-asia", "po", "market"]),
-        d.join(["api-us-north", "po", "market"]),
+
+async def _po_async_worker():
+    real_urls = [
+        "wss://api-eu.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-l.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-sc.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-c.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-fin.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-fr.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-asia.po.market/socket.io/?EIO=4&transport=websocket",
+        "wss://api-us-north.po.market/socket.io/?EIO=4&transport=websocket",
     ]
-    demo_hosts = [d.join(["demo-api-eu", "po", "market"])]
+    demo_urls = [
+        "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket",
+    ]
     idx = 0
     while True:
-        raw_ssid = (PO_STATE.get("ssid") or "").strip()
-        if not raw_ssid:
+        ssid = (PO_STATE.get("ssid") or "").strip().strip("'")
+        if ssid.startswith('"') and ssid.endswith('"') and not ssid.startswith("42"):
+            ssid = ssid[1:-1]
+        if not ssid:
             PO_STATE["connected"] = False
-            PO_STATE["status"] = "Введите SSID"
-            time.sleep(1.0)
+            PO_STATE["status"] = "Нет PO-SSID"
+            await asyncio.sleep(2)
             continue
-        if raw_ssid.startswith('"') and raw_ssid.endswith('"') and not raw_ssid.startswith("42"):
-            raw_ssid = raw_ssid[1:-1]
-        is_demo = True
-        if raw_ssid.startswith("42"):
-            auth_msg = raw_ssid
+
+        if ssid.startswith("42"):
+            auth_msg = ssid
             try:
-                pl = json.loads(raw_ssid[2:])[1]
-                is_demo = int(pl.get("isDemo", 0)) == 1
+                payload = json.loads(ssid[2:])[1]
+                is_demo = int(payload.get("isDemo", 0)) == 1
             except Exception:
-                pass
+                PO_STATE["status"] = "Ошибка формата 42[auth]"
+                await asyncio.sleep(5)
+                continue
         else:
-            auth_msg = f'42["auth",{{"session":{json.dumps(raw_ssid)},"isDemo":1,"uid":0,"platform":2}}]'
-        hosts = (demo_hosts + real_hosts) if is_demo else (real_hosts + demo_hosts)
-        host = hosts[idx % len(hosts)]
+            is_demo = True
+            auth_msg = f'42["auth",{{"session":{json.dumps(ssid)},"isDemo":1,"uid":0,"platform":2}}]'
+
+        urls = demo_urls if is_demo else real_urls
+        url = urls[idx % len(urls)]
         idx += 1
-        PO_STATE["status"] = "Подключение..."
-        ws = None
+
         try:
-            ws = websocket.create_connection(
-                f"wss://{host}/socket.io/?EIO=4&transport=websocket",
-                timeout=8.0,
-                origin="https://pocketoption.com",
-                header=[
-                    "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                    "Accept-Language: ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-                ],
-            )
-            ws.recv()
-            ws.send("40")
-            ws.recv()
-            time.sleep(0.2)
-            ws.send(auth_msg)
-            ws.settimeout(1.5)
-            PO_STATE["ws"] = ws
-            PO_STATE["connected"] = True
-            PO_STATE["status"] = "PO LIVE"
-            subscribed = False
-            last_ping = time.time()
-            while PO_STATE.get("ssid") == raw_ssid:
-                try:
+            headers = {
+                "Origin": "https://pocketoption.com",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            }
+            async with websockets.connect(url, additional_headers=headers, ping_interval=None, open_timeout=15) as ws:
+                await ws.recv()
+                await ws.send("40")
+                await asyncio.wait_for(ws.recv(), timeout=30)
+                await asyncio.sleep(0.2)
+                await ws.send(auth_msg)
+                await asyncio.sleep(0.2)
+                await ws.send('42["ps"]')
+                subscribed = False
+
+                while (PO_STATE.get("ssid") or "").strip().strip("'") == ssid or PO_STATE.get("ssid"):
                     pend = PO_STATE.pop("pending_sub", None)
                     if pend and PO_STATE.get("connected"):
                         try:
-                            ws.send(f'42["changeSymbol",{{"asset":"{pend}","period":60}}]')
-                            ws.send(f'42["subscribeSymbol","{pend}"]')
+                            await ws.send(f'42["changeSymbol",{{"asset":"{pend}","period":60}}]')
+                            await ws.send(f'42["subscribeSymbol","{pend}"]')
                         except Exception:
                             pass
-                    pkt = ws.recv()
-                except websocket.WebSocketTimeoutException:
-                    if time.time() - last_ping > 12.0:
-                        ws.send("2")
-                        last_ping = time.time()
-                    continue
-                if not pkt:
-                    continue
-                if isinstance(pkt, bytes):
-                    if pkt[:1] not in (b"[", b"{", b"0", b"2", b"3"):
-                        try:
-                            pkt = zlib.decompress(pkt)
-                        except websocket.WebSocketTimeoutException:
-                            continue
-                        except Exception:
-                            pass
-                    json_part = pkt.decode("utf-8", errors="ignore")
-                else:
-                    if pkt == "2":
-                        ws.send("3")
-                        last_ping = time.time()
+
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                    except asyncio.TimeoutError:
                         continue
-                    if pkt.startswith("42"):
-                        json_part = pkt[2:]
-                    elif pkt.startswith("451-"):
-                        json_part = pkt[4:]
-                    elif pkt.startswith("[") or pkt.startswith("{"):
-                        json_part = pkt
-                    else:
+
+                    if isinstance(raw, bytes):
+                        if raw[:1] not in (b"[", b"{", b"0", b"2", b"3"):
+                            try:
+                                raw = zlib.decompress(raw)
+                            except Exception:
+                                pass
+                        raw = raw.decode("utf-8", errors="ignore")
+
+                    if raw == "2":
+                        await ws.send("3")
                         continue
-                try:
-                    pl = json.loads(json_part)
-                except Exception:
-                    continue
-                if not subscribed and isinstance(pl, dict) and ("id" in pl or "uid" in pl):
-                    subscribed = True
-                    PO_STATE["connected"] = True
-                    PO_STATE["status"] = "PO LIVE"
-                    cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
-                    ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                    ws.send(f'42["subscribeSymbol","{cur_a}"]'); ws.send('42["subscribeSymbol","EURUSD_otc"]')
-                elif isinstance(pl, list) and len(pl) >= 1 and isinstance(pl[0], list) and len(pl[0]) >= 3:
-                    if len(pl[0]) == 3 or (len(pl[0]) < 6 and isinstance(pl[0][0], str)):
-                        for tick in pl:
-                            if isinstance(tick, list) and len(tick) >= 3:
-                                try:
-                                    _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
-                                except Exception:
-                                    pass
-                    elif len(pl[0]) >= 6:
-                        new_otc, new_real = {}, {}
-                        for item in pl:
+
+                    json_part = None
+                    if raw.startswith("42"):
+                        json_part = raw[2:]
+                    elif raw.startswith("451-"):
+                        json_part = raw[4:]
+                    elif raw.startswith("[") or raw.startswith("{"):
+                        json_part = raw
+                    if not json_part:
+                        continue
+
+                    try:
+                        pl = json.loads(json_part)
+                    except Exception:
+                        continue
+
+                    if not subscribed and (
+                        (isinstance(pl, list) and len(pl) >= 1 and pl[0] == "successauth")
+                        or (isinstance(pl, list) and len(pl) > 0 and isinstance(pl[0], dict) and "id" in pl[0])
+                        or (isinstance(pl, dict) and ("id" in pl or "uid" in pl))
+                    ):
+                        subscribed = True
+                        PO_STATE["connected"] = True
+                        PO_STATE["status"] = "PO LIVE"
+                        cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                        await ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
+                        await ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                        for a_sym in list(dict.fromkeys([cur_a] + list(PO_OTC_PAIRS.values())[:45] + list(PO_REAL_MAP.values())[:25])):
+                            await ws.send(f'42["subscribeSymbol","{a_sym}"]')
+                            await asyncio.sleep(0.05)
+
+                    elif isinstance(pl, list) and ((len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list)) or (len(pl) > 5 and isinstance(pl[0], list) and len(pl[0]) >= 6)):
+                        alist = pl[1] if pl[0] == "updateAssets" else pl
+                        new_otc, new_real, new_pay = {}, {}, {}
+                        for item in alist:
                             if not isinstance(item, list) or len(item) < 6:
                                 continue
-                            sym = str(item[1])
-                            payout = int(item[5] or 0)
-                            is_open = bool(item[14]) if len(item) > 14 else True
-                            if is_open and payout > 0:
-                                lbl = _format_label(sym)
-                                LIVE_PAYOUTS[lbl] = payout
-                                if sym.endswith("_otc"):
-                                    new_otc[lbl] = sym
-                                else:
-                                    new_real[lbl] = sym
-                                pass
+                            try:
+                                sym = str(item[1])
+                                title = str(item[2])
+                                ctype = str(item[3])
+                                pay = int(item[5] or 0)
+                            except Exception:
+                                continue
+                            is_open = 1 if (len(item) <= 14 or item[14] in (1, True, "1")) else 0
+                            if not is_open or pay <= 0:
+                                continue
+                            if sym.endswith("_otc") or "otc" in sym.lower():
+                                dname = f"OTC: {title}"
+                                new_otc[dname] = sym
+                                new_pay[dname] = pay
+                            else:
+                                dname = f"PO REAL: {title}"
+                                new_real[dname] = sym
+                                new_pay[dname] = pay
                         if new_otc:
                             PO_OTC_PAIRS.update(new_otc)
                         if new_real:
                             PO_REAL_MAP.update(new_real)
+                        if new_pay:
+                            LIVE_PAYOUTS.update(new_pay)
                         PO_STATE["connected"] = True
                         PO_STATE["status"] = "PO LIVE"
-                        if not subscribed:
-                            subscribed = True
-                            cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
-                            try:
-                                ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                                ws.send(f'42["subscribeSymbol","{cur_a}"]')
-                                if cur_a != "EURUSD_otc":
-                                    ws.send('42["subscribeSymbol","EURUSD_otc"]')
-                            except Exception:
-                                pass
-                        if False and not subscribed:
-                            subscribed = True
-                            PO_STATE["connected"] = True
-                            PO_STATE["status"] = "PO LIVE"
-                            cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
-                            try:
-                                _ts_now = int(time.time())
-                                ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                                ws.send(f'42["subscribeSymbol","{cur_a}"]')
-                            except Exception:
-                                pass
-                elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list):
-                    new_otc, new_real = {}, {}
-                    for item in pl[1]:
-                        if not isinstance(item, list) or len(item) < 6:
-                            continue
-                        sym = str(item[1])
-                        payout = int(item[5] or 0)
-                        is_open = bool(item[14]) if len(item) > 14 else True
-                        if is_open and payout > 0:
-                            lbl = _format_label(sym)
-                            LIVE_PAYOUTS[lbl] = payout
-                            if sym.endswith("_otc"):
-                                new_otc[lbl] = sym
-                            else:
-                                new_real[lbl] = sym
-                            try:
-                                pass
-                            except Exception:
-                                pass
-                    if new_otc:
-                        PO_OTC_PAIRS.update(new_otc)
-                    if new_real:
-                        PO_REAL_MAP.update(new_real)
-                    PO_STATE["connected"] = True
-                    PO_STATE["status"] = "PO LIVE"
-                    if not subscribed:
-                        subscribed = True
-                        cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
-                        try:
-                            ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                            ws.send(f'42["subscribeSymbol","{cur_a}"]')
-                            if cur_a != "EURUSD_otc":
-                                ws.send('42["subscribeSymbol","EURUSD_otc"]')
-                        except Exception:
-                            pass
-                elif isinstance(pl, list) and len(pl) == 3 and isinstance(pl[0], str) and isinstance(pl[1], (int, float, str)) and isinstance(pl[2], (int, float, str)):
-                    try:
-                        _record_tick(str(pl[0]), float(pl[1]), float(pl[2]))
-                    except Exception:
-                        pass
-                elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateStream" and isinstance(pl[1], list):
-                    for tick in pl[1]:
-                        if isinstance(tick, list) and len(tick) >= 3:
-                            _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
-                elif isinstance(pl, dict) and ("data" in pl or "history" in pl or "candles" in pl):
-                    h_sym = str(pl.get("asset") or pl.get("symbol") or PO_STATE.get("cur_asset") or "")
-                    pts = pl.get("data") or pl.get("history") or pl.get("candles") or []
-                    now_ts = time.time()
-                    if h_sym and isinstance(pts, list):
-                        for pt in pts:
-                            if isinstance(pt, list) and len(pt) >= 2:
-                                _record_tick(h_sym, float(pt[0]), float(pt[-1]))
-                            elif isinstance(pt, dict) and "close" in pt:
-                                _record_tick(h_sym, float(pt.get("time", now_ts)), float(pt["close"]))
-        except Exception as _e:
-            PO_STATE["connected"] = False
-            PO_STATE["status"] = f"Ошибка PO: {type(_e).__name__}: {str(_e)[:45]}"
-        finally:
-            PO_STATE["ws"] = None
-            if ws:
-                try:
-                    ws.close()
-                except Exception:
-                    pass
-            time.sleep(0.5)
 
-_STREAM_LOCK = threading.Lock()
-_STREAM_THREAD = None
+                    elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateStream" and isinstance(pl[1], list):
+                        for item in pl[1]:
+                            if isinstance(item, list) and len(item) >= 3:
+                                _record_tick(str(item[0]), float(item[1]), float(item[2]))
+                    elif isinstance(pl, list) and len(pl) >= 1 and isinstance(pl[0], list) and len(pl[0]) >= 3 and isinstance(pl[0][0], str):
+                        for item in pl:
+                            if isinstance(item, list) and len(item) >= 3:
+                                _record_tick(str(item[0]), float(item[1]), float(item[2]))
+                    elif isinstance(pl, list) and len(pl) == 3 and isinstance(pl[0], str) and isinstance(pl[1], (int, float)) and isinstance(pl[2], (int, float)):
+                        _record_tick(str(pl[0]), float(pl[1]), float(pl[2]))
+
+        except Exception as e:
+            PO_STATE["connected"] = False
+            PO_STATE["status"] = f"Ошибка PO: {type(e).__name__}: {e}"
+            await asyncio.sleep(2)
+
+
+def _po_stream_loop():
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(_po_async_worker())
+
 
 def ensure_po_stream(ssid: str):
     global _STREAM_THREAD
