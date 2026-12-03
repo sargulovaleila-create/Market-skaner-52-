@@ -104,7 +104,7 @@ def _po_stream_loop():
         if not ssid:
             PO_STATE["connected"] = False
             PO_STATE["status"] = "Нет PO-SSID"
-            time.sleep(2)
+            time.sleep(0.2)
             continue
 
         if ssid.startswith("42"):
@@ -245,7 +245,7 @@ def _po_stream_loop():
 
         except Exception as e:
             PO_STATE["connected"] = False
-            PO_STATE["status"] = f"Ошибка PO: {type(e).__name__}: {e}"
+            PO_STATE["status"] = f"Переключение узла PO ({type(e).__name__})..."
             time.sleep(2)
         finally:
             if ws:
