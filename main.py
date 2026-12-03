@@ -178,7 +178,7 @@ async def main(page: ft.Page):
 
     state = {
         "tf": "1m",
-        "tab": 0,
+        "tab": "market",
         "live_pair": "BTC",
         "live_on": False,
         "timer_on": False,
@@ -700,7 +700,7 @@ async def main(page: ft.Page):
             })
 
         state["timer_on"] = True
-        notify_signal()
+        trigger_sound_and_push(f"Сигнал: {best_pair}", f"Вход {best_sig} • Точность {best_pct}%")
         status_txt.value = f"✅ Сигнал: {best_pair} | Ставка ${stake_usd}"
         body_col.controls.append(signal_banner)
         body_col.controls.append(make_card(f"График и индикаторы: {best_pair}", best_txt, best_sig, bundle))
@@ -794,151 +794,216 @@ async def main(page: ft.Page):
         status_txt.value = "Финансовый отчёт и риск-менеджмент"
         page.update()
 
-    async def render_po_tab():
-        state["live_on"] = False
-        state["timer_on"] = False
-        body_col.controls.clear()
-        ssid_field = ft.TextField(
-            label="Pocket Option SSID (для OTC)",
-            value=state["ssid"],
-            password=True,
-            can_reveal_password=True,
-            text_size=12,
-            height=48,
-        )
+    state.setdefault("market_sub", "OTC")
+    state.setdefault("high_pay_only", False)
+    state.setdefault("alerts_on", True)
+    if not state.get("ssid"):
+        state["ssid"] = po_engine.PO_STATE.get("ssid", "")
 
-        async def save_ssid(_):
-            state["ssid"] = ssid_field.value.strip()
-            await page.client_storage.set_async("po_ssid", state["ssid"])
-            status_txt.value = "SSID сохранён"
-            page.update()
-
-        def set_po_mode(m: str):
-            state["po_mode"] = m
-            page.run_task(render_po_tab)
-
-        body_col.controls.append(
-            ft.Row([
-                ft.ElevatedButton("REAL (Биржи/FX)", bgcolor="#1D4ED8" if state["po_mode"] == "REAL" else "#111827", on_click=lambda _: set_po_mode("REAL")),
-                ft.ElevatedButton("OTC (WebSocket)", bgcolor="#1D4ED8" if state["po_mode"] == "OTC" else "#111827", on_click=lambda _: set_po_mode("OTC")),
-            ])
-        )
-        if state["po_mode"] == "OTC":
-            body_col.controls.append(ft.Row([ft.Container(ssid_field, expand=True), ft.ElevatedButton("OK", on_click=save_ssid)]))
-
-        res_box = ft.Column(spacing=8)
-
-        async def run_po(asset_name: str):
-            status_txt.value = f"Pocket Option {state['po_mode']}: {asset_name}..."
-            page.update()
-            if state["po_mode"] == "REAL":
-                r = await asyncio.to_thread(po_engine.analyze_po_real, asset_name, state["tf"])
-            else:
-                r = await asyncio.to_thread(po_engine.analyze_po_otc, asset_name, state["ssid"], state["tf"])
-            res_box.controls.clear()
-            if r:
-                txt, sig = r
-                res_box.controls.append(make_card(f"PO {state['po_mode']}: {asset_name}", txt, sig))
-                if sig:
-                    notify_signal()
-            status_txt.value = f"Готово: {asset_name}"
-            page.update()
-
-        all_names = list(po_engine.PO_REAL_MAP.keys()) if state["po_mode"] == "REAL" else list(po_engine.PO_OTC_PAIRS.keys())
-        all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
-        if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS:
-            state["po_selected"] = all_names[0]
-        if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS and all_names[0] in po_engine.LIVE_PAYOUTS:
-            state["po_selected"] = all_names[0]
-        q_filter = (state.get("po_search") or "").strip().upper()
-        names = [n for n in all_names if not q_filter or q_filter in n.upper()][:45]
-        def _on_po_search(e):
-            state["po_search"] = e.control.value or ""
-            page.run_task(render_tab)
-        po_search_box = ft.TextField(value=state.get("po_search", ""), hint_text="Поиск актива (EUR/USD, SOL, XAU...)", dense=True, on_change=_on_po_search)
-        grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
-        for nm in names:
-            lbl_btn = f"{nm} • {po_engine.LIVE_PAYOUTS[nm]}%" if nm in po_engine.LIVE_PAYOUTS else nm
-            grid.controls.append(ft.OutlinedButton(lbl_btn, on_click=lambda _, n=nm: page.run_task(run_po, n)))
-        body_col.controls.extend([po_search_box, grid, res_box])
-        page.update()
-
-    def render_grid(pairs: list, label: str):
-        state["live_on"] = False
-        state["timer_on"] = False
-        body_col.controls.clear()
-        body_col.controls.append(ft.Text(f"{label} ({len(pairs)}) — нажмите для LIVE-графика:", size=13, color="#94A3B8"))
-        grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
-        for p in pairs:
-            grid.controls.append(
-                ft.ElevatedButton(p, bgcolor="#111827", color="#F8FAFC", on_click=lambda _, pair=p: page.run_task(open_asset, pair))
+    def trigger_sound_and_push(title_msg: str, body_msg: str):
+        try:
+            notify_signal()
+        except Exception:
+            pass
+        try:
+            safe_t = json.dumps(title_msg)
+            safe_b = json.dumps(body_msg)
+            page.run_javascript(
+                f"try{{var c=new(window.AudioContext||window.webkitAudioContext)();var o=c.createOscillator();var g=c.createGain();o.type='sine';o.frequency.value=880;g.gain.value=0.18;o.connect(g);g.connect(c.destination);o.start();setTimeout(function(){{o.stop();c.close();}},260);if('Notification'in window){{if(Notification.permission==='granted'){{new Notification({safe_t},{{body:{safe_b}}});}}else if(Notification.permission!=='denied'){{Notification.requestPermission();}}}}}}catch(e){{}}"
             )
-        body_col.controls.append(grid)
-        status_txt.value = f"Раздел: {label}"
+        except Exception:
+            pass
+
+    def toggle_alerts(_):
+        state["alerts_on"] = not state.get("alerts_on", True)
+        dollar_btn.icon_color = "#22C55E" if state["alerts_on"] else "#64748B"
+        status_txt.value = "🔔 Звуковые и push-уведомления о сигналах ВКЛ" if state["alerts_on"] else "🔕 Уведомления о сигналах ВЫКЛ"
+        if state["alerts_on"]:
+            trigger_sound_and_push("Scanner 52", "Уведомления о сильных сигналах включены")
         page.update()
 
-    async def render_tab():
-        state["live_on"] = False
-        state["timer_on"] = False
-        t = state["tab"]
-        if t == 0:
-            await open_asset(state["live_pair"])
-        elif t == 1:
-            await render_po_tab()
-        elif t == 2:
-            render_grid(FOREX_LIST, "Валютные пары")
-        elif t == 3:
-            render_grid(CRYPTO_LIST, "Крипта и Золото")
-        elif t == 4:
-            render_grid(INDEX_LIST, "Индексы и Сырьё")
+    dollar_btn = ft.IconButton(
+        icon=ft.icons.ATTACH_MONEY,
+        icon_color="#22C55E",
+        tooltip="Уведомления о сигналах ($)",
+        on_click=toggle_alerts,
+    )
+    clock_btn = ft.IconButton(
+        icon=ft.icons.ACCESS_TIME,
+        icon_color="#38BDF8",
+        tooltip="Раздел Сигналы",
+        on_click=lambda _: page.run_task(open_signals_tab),
+    )
 
-    tf_row = ft.Row(spacing=4, scroll=ft.ScrollMode.AUTO)
+    tf_row = ft.Row(spacing=6, scroll=ft.ScrollMode.AUTO)
 
     def set_tf(val: str):
         state["tf"] = val
-        tf_btn.text = val
         for b in tf_row.controls:
-            b.bgcolor = "#1D4ED8" if b.text == val else "#0D111A"
+            b.bgcolor = "#1D4ED8" if b.text == val else "#111827"
         page.run_task(render_tab)
 
     for _t in TFS:
         tf_row.controls.append(
             ft.ElevatedButton(
                 _t,
-                height=30,
-                bgcolor="#1D4ED8" if _t == "1m" else "#0D111A",
+                height=34,
+                bgcolor="#1D4ED8" if _t == state["tf"] else "#111827",
                 color="#F8FAFC",
                 on_click=lambda _, v=_t: set_tf(v),
             )
         )
 
-    def toggle_tf(_):
-        idx = (TFS.index(state["tf"]) + 1) % len(TFS) if state["tf"] in TFS else 2
-        set_tf(TFS[idx])
+    async def open_signals_tab():
+        state["tab"] = "signals"
+        await render_tab()
 
-    tf_btn = ft.ElevatedButton("1m", on_click=toggle_tf, bgcolor="#111827", width=64)
+    async def render_market_hub():
+        state["live_on"] = False
+        state["timer_on"] = False
+        body_col.controls.clear()
+
+        sub = state.get("market_sub", "OTC")
+        if sub not in ("OTC", "PO", "FOREX"):
+            sub = "OTC"
+            state["market_sub"] = "OTC"
+
+        def switch_sub(new_sub: str):
+            state["market_sub"] = new_sub
+            state["tab"] = "market"
+            page.run_task(render_tab)
+
+        def toggle_high_pay(_):
+            state["high_pay_only"] = not state.get("high_pay_only", False)
+            page.run_task(render_tab)
+
+        tabs_row = ft.Row(
+            [
+                ft.ElevatedButton("OTC", expand=True, height=36, bgcolor="#1D4ED8" if sub == "OTC" else "#111827", color="#FFFFFF", on_click=lambda _: switch_sub("OTC")),
+                ft.ElevatedButton("PO", expand=True, height=36, bgcolor="#1D4ED8" if sub == "PO" else "#111827", color="#FFFFFF", on_click=lambda _: switch_sub("PO")),
+                ft.ElevatedButton("ФОРЕКС", expand=True, height=36, bgcolor="#1D4ED8" if sub == "FOREX" else "#111827", color="#FFFFFF", on_click=lambda _: switch_sub("FOREX")),
+            ],
+            spacing=6,
+        )
+        body_col.controls.append(tabs_row)
+
+        def on_search_change(e):
+            state["po_search"] = e.control.value or ""
+            page.run_task(render_tab)
+
+        search_row = ft.Row(
+            [
+                ft.TextField(
+                    value=state.get("po_search", ""),
+                    hint_text="Поиск актива (EUR, AED, GOLD, USD...)",
+                    dense=True,
+                    expand=True,
+                    height=40,
+                    on_change=on_search_change,
+                ),
+                ft.ElevatedButton(
+                    "🔥 ≥80%",
+                    height=38,
+                    bgcolor="#15803D" if state.get("high_pay_only") else "#111827",
+                    color="#FFFFFF",
+                    on_click=toggle_high_pay,
+                ),
+            ],
+            spacing=6,
+        )
+        body_col.controls.append(search_row)
+
+        if sub in ("OTC", "PO") and not state.get("ssid"):
+            ssid_field = ft.TextField(label="Pocket Option SSID", value=state["ssid"], password=True, can_reveal_password=True, text_size=12, height=40)
+
+            async def save_ssid(_):
+                state["ssid"] = ssid_field.value.strip()
+                await page.client_storage.set_async("po_ssid", state["ssid"])
+                status_txt.value = "SSID сохранён"
+                page.update()
+
+            body_col.controls.append(ft.Row([ft.Container(ssid_field, expand=True), ft.ElevatedButton("OK", on_click=save_ssid)]))
+
+        res_box = ft.Column(spacing=8)
+
+        async def run_asset(asset_name: str):
+            state["po_selected"] = asset_name
+            if sub == "FOREX":
+                await open_asset(asset_name)
+                return
+            status_txt.value = f"Pocket Option ({sub}): {asset_name}..."
+            page.update()
+            if sub == "PO":
+                txt, sig = await asyncio.to_thread(po_engine.analyze_po_real, asset_name, state["ssid"], state["tf"])
+            else:
+                txt, sig = await asyncio.to_thread(po_engine.analyze_po_otc, asset_name, state["ssid"], state["tf"])
+            res_box.controls.clear()
+            if txt:
+                res_box.controls.append(make_card(asset_name, txt, sig))
+                if sig in ("BUY", "SELL") and state.get("alerts_on", True):
+                    trigger_sound_and_push(f"Сигнал {sig}: {asset_name}", f"Таймфрейм {state['tf']} • Вход по индикаторам")
+            status_txt.value = f"Готово: {asset_name}"
+            page.update()
+
+        q_filter = (state.get("po_search") or "").strip().upper()
+        high_only = bool(state.get("high_pay_only", False))
+
+        if sub == "FOREX":
+            all_names = list(FOREX_LIST)
+            if q_filter:
+                all_names = [n for n in all_names if q_filter in n.upper()]
+        else:
+            all_names = list(po_engine.PO_REAL_MAP.keys()) if sub == "PO" else list(po_engine.PO_OTC_PAIRS.keys())
+            all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
+            if high_only:
+                all_names = [n for n in all_names if po_engine.LIVE_PAYOUTS.get(n, 0) >= 80]
+            if q_filter:
+                all_names = [n for n in all_names if q_filter in n.upper()]
+            if all_names and state.get("po_selected") not in all_names:
+                state["po_selected"] = all_names[0]
+
+        grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
+        for nm in all_names[:48]:
+            pay_v = po_engine.LIVE_PAYOUTS.get(nm)
+            lbl_btn = f"{nm} • {pay_v}%" if pay_v else nm
+            is_sel = (nm == state.get("po_selected"))
+            grid.controls.append(
+                ft.ElevatedButton(
+                    lbl_btn,
+                    bgcolor="#1D4ED8" if is_sel else "#111827",
+                    color="#FFFFFF" if is_sel else "#F8FAFC",
+                    on_click=lambda _, a=nm: page.run_task(run_asset, a),
+                )
+            )
+
+        body_col.controls.append(grid)
+        body_col.controls.append(ft.Container(content=tf_row, padding=ft.padding.only(top=4, bottom=2)))
+        body_col.controls.append(res_box)
+        page.update()
+
+    async def render_tab():
+        state["live_on"] = False
+        state["timer_on"] = False
+        body_col.controls.clear()
+        if state.get("tab") == "signals":
+            await scan_top_signals(False)
+        else:
+            await render_market_hub()
+
+    def switch_market_top():
+        state["tab"] = "market"
+        nxt = {"OTC": "PO", "PO": "FOREX", "FOREX": "OTC"}.get(state.get("market_sub", "OTC"), "OTC")
+        state["market_sub"] = nxt
+        page.run_task(render_tab)
 
     page.appbar = ft.AppBar(
         title=ft.Text("Scanner 52", size=16, weight=ft.FontWeight.BOLD),
-        bgcolor="#090C14",
-        actions=[ft.IconButton(ft.icons.BAR_CHART, on_click=show_stats_view), tf_btn],
-    )
-
-    def on_nav(e):
-        state["tab"] = e.control.selected_index
-        page.run_task(render_tab)
-
-    page.navigation_bar = ft.NavigationBar(
-        bgcolor="#090C14",
-        indicator_color="#DC2626",
-        selected_index=0,
-        on_change=on_nav,
-        destinations=[
-            ft.NavigationBarDestination(icon=ft.icons.BOLT, selected_icon=ft.icons.BOLT, label="Сигналы"),
-            ft.NavigationBarDestination(icon=ft.icons.TIMER, label="Pocket"),
-            ft.NavigationBarDestination(icon=ft.icons.CURRENCY_EXCHANGE, label="Форекс"),
-            ft.NavigationBarDestination(icon=ft.icons.CURRENCY_BITCOIN, label="Крипта"),
-            ft.NavigationBarDestination(icon=ft.icons.SHOW_CHART, label="Индексы"),
+        bgcolor="#090D16",
+        actions=[
+            ft.TextButton("Форекс / PO", on_click=lambda _: switch_market_top()),
+            ft.IconButton(ft.icons.BAR_CHART, tooltip="Статистика", on_click=show_stats_view),
+            dollar_btn,
+            clock_btn,
         ],
     )
 
