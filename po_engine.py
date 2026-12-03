@@ -64,6 +64,7 @@ def _subscribe_asset(asset: str):
                 ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
                 ws.send(f'42["subscribeSymbol","{asset}"]')
                 ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{now_i},"offset":3600,"period":60}}]')
+                ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{now_i},"offset":900,"period":15}}]')
             except Exception: pass
 
 def _po_stream_loop():
@@ -182,6 +183,9 @@ def _analyze_po_asset(btn_name: str, ssid: str, tf: str = "1m"):
         return "Введите токен SSID в поле выше и нажмите кнопку OK", None
     _subscribe_asset(asset)
     candles = _build_candles_from_ticks(asset, tf, 75)
+    if len(candles) < 25 and PO_STATE.get("connected"):
+        time.sleep(1.2)
+        candles = _build_candles_from_ticks(asset, tf, 75)
     if len(candles) < 25:
         return f"{btn_name}\n⏳ {PO_STATE.get('status', 'Подключение...')} • Набор свечей ({len(candles)}/25)...", None
 
@@ -262,6 +266,9 @@ def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
     ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
     if not ssid or not ssid.strip(): return None
     _subscribe_asset(asset); candles = _build_candles_from_ticks(asset, tf, 45)
+    if len(candles) < 20 and PO_STATE.get("connected"):
+        time.sleep(1.2)
+        candles = _build_candles_from_ticks(asset, tf, 45)
     if len(candles) < 20: return None
     closes = [c[3] for c in candles]; bb_mid, bb_up, bb_low = [], [], []
     for i in range(len(closes)):
