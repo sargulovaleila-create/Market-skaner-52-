@@ -196,9 +196,8 @@ def _po_stream_loop():
                     cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
                     ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
                     ws.send(f'42["subscribeSymbol","{cur_a}"]')
-                    for a_sym in list(dict.fromkeys([cur_a] + list(PO_OTC_PAIRS.values())[:45] + list(PO_REAL_MAP.values())[:25])):
-                        ws.send(f'42["subscribeSymbol","{a_sym}"]')
-                        time.sleep(0.05)
+                    if cur_a != "EURUSD_otc":
+                        ws.send('42["subscribeSymbol","EURUSD_otc"]')
 
                 elif isinstance(pl, list) and ((len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list)) or (len(pl) > 5 and isinstance(pl[0], list) and len(pl[0]) >= 6)):
                     alist = pl[1] if pl[0] == "updateAssets" else pl
