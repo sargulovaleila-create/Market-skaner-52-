@@ -182,9 +182,9 @@ def _po_stream_loop():
                     subscribed = True
                     PO_STATE["connected"] = True
                     PO_STATE["status"] = "PO LIVE"
-                    cur_a = PO_STATE.get("cur_asset") or "AEDCNY_otc"
+                    cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
                     ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                    ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                    ws.send(f'42["subscribeSymbol","{cur_a}"]'); ws.send('42["subscribeSymbol","EURUSD_otc"]')
                 elif isinstance(pl, list) and len(pl) >= 1 and isinstance(pl[0], list) and len(pl[0]) >= 3:
                     if len(pl[0]) == 3 or (len(pl[0]) < 6 and isinstance(pl[0][0], str)):
                         for tick in pl:
@@ -217,7 +217,7 @@ def _po_stream_loop():
                             subscribed = True
                             PO_STATE["connected"] = True
                             PO_STATE["status"] = "PO LIVE"
-                            cur_a = PO_STATE.get("cur_asset") or "AEDCNY_otc"
+                            cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
                             try:
                                 _ts_now = int(time.time())
                                 ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
@@ -308,11 +308,16 @@ def _build_candles_from_ticks(asset: str, tf: str = "1m", limit: int = 60):
     return [buckets[k] for k in sorted(buckets.keys())[-limit:]]
 
 def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
-    ensure_po_stream(ssid); _subscribe_asset(asset)
-    candles = _build_candles_from_ticks(asset, tf, 75)
-    if candles: return [c[3] for c in candles]
-    ticks = LIVE_TICKS.get(asset) or []
-    if ticks: return [t[1] for t in ticks[-75:]]
+    ensure_po_stream(ssid)
+    _subscribe_asset(asset)
+    for _ in range(10):
+        candles = _build_candles_from_ticks(asset, tf, 75)
+        if len(candles) >= 2:
+            return [c[3] for c in candles]
+        tks = LIVE_TICKS.get(asset) or []
+        if tks:
+            return [float(tks[-1][1])] * 25
+        time.sleep(0.2)
     raise RuntimeError("Ожидание живых тиков PO LIVE...")
 
 def _resolve_po_asset(btn_name: str):
