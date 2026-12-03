@@ -1088,4 +1088,4 @@ async def main(page: ft.Page):
     await render_tab()
 
 
-ft.app(target=main, assets_dir="assets")
+import os; ft.app(target=main, assets_dir="assets", view=ft.AppView.WEB_BROWSER, host="0.0.0.0", port=int(os.environ.get("PORT", 8550)))
