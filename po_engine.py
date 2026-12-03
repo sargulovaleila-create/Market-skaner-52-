@@ -35,7 +35,8 @@ _FX_LIST = [
 ]
 
 PO_REAL_MAP = {}
-PO_OTC_PAIRS = {}
+PO_OTC_PAIRS = {
+    "OTC: AED/CNY OTC": "AEDCNY_otc",}
 
 for _fx in _FX_LIST:
     _pair_lbl = f"{_fx[:3]}/{_fx[3:]}"
@@ -154,7 +155,7 @@ async def _po_async_worker():
                             pass
 
                     try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.05)
                     except asyncio.TimeoutError:
                         continue
 
