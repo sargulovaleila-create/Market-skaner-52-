@@ -182,7 +182,6 @@ def _po_stream_loop():
                     subscribed = True
                     PO_STATE["connected"] = True
                     PO_STATE["status"] = "PO LIVE"
-                    ws.send('42["ps"]')
                     cur_a = PO_STATE.get("cur_asset") or "AEDCNY_otc"
                     ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
                     ws.send(f'42["subscribeSymbol","{cur_a}"]')
