@@ -436,6 +436,11 @@ async def main(page: ft.Page):
             b["ema21"][-1] = new_price * (2.0 / 22.0) + b["ema21"][-1] * (1.0 - 2.0 / 22.0)
 
         w = min(360, (page.width or 360) - 44)
+        cs = bundle.get("candles") or []
+        if len(cs) < 15:
+            v0 = float(cs[-1]["close"]) if cs else 1.0
+            t0 = int(cs[-1]["time"]) if cs else int(time.time())
+            bundle["candles"] = [{"time":t0-60*(15-j),"open":v0,"high":v0,"low":v0,"close":v0} for j in range(15-len(cs))] + cs
         fresh_cnv = build_candle_canvas(b, width=w, height=195)
         cnv.shapes = fresh_cnv.shapes
         ibox.content = _build_ind_strip(b, p_dir).content
@@ -863,7 +868,7 @@ async def main(page: ft.Page):
 
         all_names = list(po_engine.PO_REAL_MAP.keys()) if state["po_mode"] == "REAL" else list(po_engine.PO_OTC_PAIRS.keys())
         all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
-        if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS:
+        if all_names and (state.get("po_selected") not in po_engine.LIVE_PAYOUTS or "AED/CNY" in str(state.get("po_selected"))):
             state["po_selected"] = all_names[0]
         if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS and all_names[0] in po_engine.LIVE_PAYOUTS:
             state["po_selected"] = all_names[0]
