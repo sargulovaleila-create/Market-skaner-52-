@@ -213,6 +213,18 @@ def _po_stream_loop():
                             PO_OTC_PAIRS.update(new_otc)
                         if new_real:
                             PO_REAL_MAP.update(new_real)
+                        PO_STATE["connected"] = True
+                        PO_STATE["status"] = "PO LIVE"
+                        if not subscribed:
+                            subscribed = True
+                            cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                            try:
+                                ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
+                                ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                                if cur_a != "EURUSD_otc":
+                                    ws.send('42["subscribeSymbol","EURUSD_otc"]')
+                            except Exception:
+                                pass
                         if False and not subscribed:
                             subscribed = True
                             PO_STATE["connected"] = True
@@ -247,6 +259,18 @@ def _po_stream_loop():
                         PO_OTC_PAIRS.update(new_otc)
                     if new_real:
                         PO_REAL_MAP.update(new_real)
+                    PO_STATE["connected"] = True
+                    PO_STATE["status"] = "PO LIVE"
+                    if not subscribed:
+                        subscribed = True
+                        cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                        try:
+                            ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
+                            ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                            if cur_a != "EURUSD_otc":
+                                ws.send('42["subscribeSymbol","EURUSD_otc"]')
+                        except Exception:
+                            pass
                 elif isinstance(pl, list) and len(pl) == 3 and isinstance(pl[0], str) and isinstance(pl[1], (int, float, str)) and isinstance(pl[2], (int, float, str)):
                     try:
                         _record_tick(str(pl[0]), float(pl[1]), float(pl[2]))
