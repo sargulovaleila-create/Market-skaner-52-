@@ -252,6 +252,9 @@ def _po_stream_loop():
     loop.run_until_complete(_po_async_worker())
 
 
+_STREAM_LOCK = threading.Lock()
+_STREAM_THREAD = None
+
 def ensure_po_stream(ssid: str):
     global _STREAM_THREAD
     ssid = (ssid or "").strip()
