@@ -30,7 +30,7 @@ PO_OTC_PAIRS = {
 
 LIVE_TICKS = {}
 LIVE_PAYOUTS = {}
-PO_STATE = {"ssid": os.environ.get("PO_SSID", "").strip(), "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
+PO_STATE = {"ssid": (os.environ.get("PO_SSID") or os.environ.get("PO-SSID") or next((v for k, v in os.environ.items() if "SSID" in k.upper()), "")).strip(), "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
 
 def _normalize_ssid(raw_ssid: str) -> str:
     s = (raw_ssid or "").strip().strip("'").strip('"')
