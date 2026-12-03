@@ -205,7 +205,7 @@ async def main(page: ft.Page):
         "live_on": False,
         "timer_on": False,
         "po_mode": "REAL",
-        "ssid": await page.client_storage.get_async("po_ssid") or "",
+        "ssid": (await page.client_storage.get_async("po_ssid") or "").strip() or po_engine.PO_STATE.get("ssid", ""),
         "stats": saved_stats,
         "bank": saved_bank,
         "pending": [],
@@ -1098,6 +1098,12 @@ async def _keep_alive_loop():
 
     page.run_task(_keep_alive_loop)
     page.run_task(signal_radar_loop)
+    if state.get("ssid"):
+        po_engine.ensure_po_stream(state["ssid"])
+        try:
+            await page.client_storage.set_async("po_ssid", state["ssid"])
+        except Exception:
+            pass
     await render_tab()
 
 
