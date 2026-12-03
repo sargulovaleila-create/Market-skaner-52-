@@ -44,7 +44,8 @@ for _raw_sym, _nice in SPECIAL_NAMES.items():
     PO_OTC_PAIRS[f"OTC: {_nice}"] = f"{_raw_sym}_otc"
 
 LIVE_TICKS = {}
-LIVE_PAYOUTS = {}
+LIVE_PAYOUTS = {k: 92 for k in PO_OTC_PAIRS}
+LIVE_PAYOUTS.update({k: 82 for k in PO_REAL_MAP})
 PO_STATE = {"ssid": (os.environ.get("PO_SSID") or os.environ.get("PO-SSID") or next((v for k, v in os.environ.items() if "SSID" in k.upper()), "")).strip(), "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
 
 def _normalize_ssid(raw_ssid: str) -> str:
@@ -98,7 +99,7 @@ def _po_stream_loop():
         ws = None
         try:
             PO_STATE["status"] = "Подключение..."
-            ws = websocket.create_connection(f"wss://{host}/socket.io/?EIO=4&transport=websocket", timeout=1.5, origin="https://pocketoption.com", header=["User-Agent: Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"])
+            ws = websocket.create_connection(f"wss://{host}/socket.io/?EIO=4&transport=websocket", timeout=6.0, origin="https://pocketoption.com", header=["User-Agent: Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"])
             ws.settimeout(1.5)
             if str(ws.recv()).startswith("0"): ws.send("40")
             t0 = time.time(); ok = False
@@ -107,7 +108,7 @@ def _po_stream_loop():
             if not ok: raise RuntimeError("No 40")
             ws.send(auth_msg)
             with PO_STATE["lock"]:
-                PO_STATE["ws"] = ws; PO_STATE["connected"] = True; PO_STATE["status"] = "PO LIVE"; PO_STATE["cur_asset"] = ""
+                PO_STATE["ws"] = ws; PO_STATE["connected"] = True; PO_STATE["status"] = "PO LIVE"; pass
             for s_item in list(PO_OTC_PAIRS.values())[:35] + list(PO_REAL_MAP.values())[:15]:
                 try: ws.send(f'42["subscribeSymbol","{s_item}"]')
                 except Exception: break
@@ -130,7 +131,7 @@ def _po_stream_loop():
                         if not isinstance(item, list) or len(item) < 6: continue
                         sym = str(item[1]); payout = int(item[5] or 0)
                         is_open = bool(item[14]) if len(item) > 14 else (payout > 0)
-                        if is_open and payout >= 50:
+                        if is_open and payout > 0:
                             LIVE_PAYOUTS[sym] = payout; lbl = _format_label(sym)
                             if sym.endswith("_otc"): PO_OTC_PAIRS[lbl] = sym
                             else: PO_REAL_MAP[lbl] = sym
