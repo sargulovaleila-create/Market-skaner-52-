@@ -177,6 +177,7 @@ def _resolve_po_asset(btn_name: str):
     return btn_name, btn_name.endswith("_otc")
 
 def _analyze_po_asset(btn_name: str, ssid: str, tf: str = "1m"):
+    ssid = (ssid or PO_STATE.get("ssid", "")).strip()
     ensure_po_stream(ssid)
     asset, is_otc = _resolve_po_asset(btn_name)
     if not ssid or not ssid.strip():
@@ -263,6 +264,7 @@ def analyze_po_real(btn_name: str, ssid: str = "", tf: str = "1m"):
     return _analyze_po_asset(btn_name, ssid or PO_STATE.get("ssid", ""), tf)
 
 def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
+    ssid = (ssid or PO_STATE.get("ssid", "")).strip()
     ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
     if not ssid or not ssid.strip(): return None
     _subscribe_asset(asset); candles = _build_candles_from_ticks(asset, tf, 45)
@@ -282,6 +284,7 @@ def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
     return {"candles": candles, "bb_mid": bb_mid, "bb_up": bb_up, "bb_low": bb_low, "ema9": ema9, "ema21": ema21, "sup_lvl": min(c[2] for c in candles[-20:]), "res_lvl": max(c[1] for c in candles[-20:]), "adx": 24.0, "sig": res_obj[1], "text": res_obj[0]}
 
 def get_po_realtime_tick(btn_name: str, ssid: str, tf: str = "1m"):
+    ssid = (ssid or PO_STATE.get("ssid", "")).strip()
     ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
     if not ssid or not ssid.strip(): return None
     _subscribe_asset(asset); ticks = LIVE_TICKS.get(asset)
