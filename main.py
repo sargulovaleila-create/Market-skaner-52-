@@ -580,8 +580,8 @@ async def main(page: ft.Page):
         plist = list(engine.ALL_PAIRS)
         candidates = []
         fallback_pool = []
-        for i in range(0, len(plist), 6):
-            batch = plist[i:i + 6]
+        for i in range(0, len(plist), 16):
+            batch = plist[i:i + 16]
             res_list = await asyncio.gather(
                 *(asyncio.to_thread(engine.analyze_pretty, p, state["tf"]) for p in batch),
                 return_exceptions=True,

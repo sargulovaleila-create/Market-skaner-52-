@@ -583,7 +583,21 @@ def check_round_wall(price: float) -> str:
         return " | ⚠️ Рядом круглый уровень"
     return ""
 
+_BUNDLE_TTL_CACHE = {}
+
 def get_chart_bundle(pair: str, tf: str = "1m"):
+    _ck = (pair, tf)
+    _now = time.time()
+    _hit = _BUNDLE_TTL_CACHE.get(_ck)
+    if _hit and (_now - _hit[0]) < 2.0:
+        return dict(_hit[1])
+    _res = _get_chart_bundle_uncached(pair, tf)
+    if _res is not None:
+        _BUNDLE_TTL_CACHE[_ck] = (_now, dict(_res))
+    return _res
+
+
+def _get_chart_bundle_uncached(pair: str, tf: str = "1m"):
     pair = pair.upper()
     ohlcv = []
     if pair in CRYPTO_MAP:
