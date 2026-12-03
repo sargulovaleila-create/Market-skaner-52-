@@ -234,9 +234,9 @@ def _po_stream_loop():
                                 _record_tick(h_sym, float(pt[0]), float(pt[-1]))
                             elif isinstance(pt, dict) and "close" in pt:
                                 _record_tick(h_sym, float(pt.get("time", now_ts)), float(pt["close"]))
-        except Exception:
+        except Exception as _e:
             PO_STATE["connected"] = False
-            PO_STATE["status"] = "Переподключение..."
+            PO_STATE["status"] = f"Ошибка PO: {type(_e).__name__}: {str(_e)[:45]}"
         finally:
             PO_STATE["ws"] = None
             if ws:
