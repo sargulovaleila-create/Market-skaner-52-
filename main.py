@@ -249,7 +249,7 @@ async def main(page: ft.Page):
         ]
         if bundle:
             items.append(build_candle_canvas(bundle, width=min(360, (page.width or 360) - 44), height=185))
-            items.append(ft.Text("Свечи | Синий: BB(20,2) | Жёлтый: EMA9 | Фиол: EMA21", size=10, color="#64748B"))
+            items.append(ft.Text("LIVE ИМПУЛЬС • Котировки в реальном времени", size=10, color="#64748B"))
         items.append(ft.Text(clean_html(raw_text), size=12, color="#E2E8F0", selectable=True))
         raw_pair = title.replace("PO OTC: ", "").strip()
         if not bundle and (raw_pair in po_engine.PO_OTC_PAIRS or raw_pair in engine.ALL_PAIRS):
@@ -479,7 +479,7 @@ async def main(page: ft.Page):
                         ft.Container(content=ft.Text(sig_type or "LIVE STREAM", size=10, weight=ft.FontWeight.BOLD, color="#FFFFFF"), bgcolor=b_col, padding=ft.padding.symmetric(horizontal=8, vertical=3), border_radius=7),
                     ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                     cnv,
-                    ft.Text("Свечи | Синий: BB(20,2) | Жёлтый: EMA9 | Фиол: EMA21", size=9, color="#64748B"),
+                    ft.Text("LIVE ИМПУЛЬС • Котировки в реальном времени", size=9, color="#64748B"),
                     ibox,
                     ft.Text(clean_html(bundle["text"]), size=11, color="#CBD5E1", selectable=True),
                 ], spacing=7),
@@ -963,7 +963,7 @@ async def main(page: ft.Page):
                 state["po_selected"] = all_names[0]
 
         grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
-        for nm in all_names[:48]:
+        for nm in all_names[:16]:
             pay_v = po_engine.LIVE_PAYOUTS.get(nm)
             lbl_btn = f"{nm} • {pay_v}%" if pay_v else nm
             is_sel = (nm == state.get("po_selected"))
@@ -1155,7 +1155,7 @@ async def _keep_alive_loop():
                 pass
 
     page.run_task(_keep_alive_loop)
-    page.run_task(signal_radar_loop)
+    # page.run_task(signal_radar_loop) disabled for fast UI
     if state.get("ssid"):
         po_engine.ensure_po_stream(state["ssid"])
         try:
