@@ -438,9 +438,9 @@ async def main(page: ft.Page):
         w = min(360, (page.width or 360) - 44)
         cs = bundle.get("candles") or []
         if len(cs) < 15:
-            v0 = float(cs[-1]["close"]) if cs else 1.0
-            t0 = int(cs[-1]["time"]) if cs else int(time.time())
-            bundle["candles"] = [{"time":t0-60*(15-j),"open":v0,"high":v0,"low":v0,"close":v0} for j in range(15-len(cs))] + cs
+            v0 = float(cs[-1][4] if isinstance(cs[-1], (list, tuple)) else cs[-1]["close"]) if cs else 1.0
+            t0 = int(cs[-1][0] if isinstance(cs[-1], (list, tuple)) else cs[-1]["time"]) if cs else int(time.time())
+            bundle["candles"] = [[t0 - 60 * (15 - j), v0, v0, v0, v0] for j in range(15-len(cs))] + cs
         fresh_cnv = build_candle_canvas(b, width=w, height=195)
         cnv.shapes = fresh_cnv.shapes
         ibox.content = _build_ind_strip(b, p_dir).content
