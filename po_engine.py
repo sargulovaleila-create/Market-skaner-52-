@@ -138,26 +138,12 @@ def _po_stream_loop():
             ws.recv()
             time.sleep(0.2)
             ws.send(auth_msg)
-            time.sleep(0.2)
-            ws.send('42["ps"]')
             ws.settimeout(1.5)
             PO_STATE["ws"] = ws
             PO_STATE["connected"] = True
             PO_STATE["status"] = "PO LIVE"
-            cur_a = PO_STATE.get("cur_asset")
-            if cur_a:
-                try:
-                    ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                    ws.send(f'42["subscribeSymbol","{cur_a}"]')
-                except Exception:
-                    pass
-            for s_item in (list(PO_OTC_PAIRS.values())[:45] + list(PO_REAL_MAP.values())[:30]):
-                try:
-                    ws.send(f'42["subscribeSymbol","{s_item}"]')
-                except Exception:
-                    pass
+            subscribed = False
             last_ping = time.time()
-            pending_bin_ev = None
             while PO_STATE.get("ssid") == raw_ssid:
                 try:
                     pkt = ws.recv()
@@ -174,42 +160,68 @@ def _po_stream_loop():
                             pkt = zlib.decompress(pkt)
                         except Exception:
                             pass
-                    if not pending_bin_ev:
-                        continue
-                    try:
-                        data = json.loads(pkt.decode("utf-8", errors="ignore"))
-                        ev = pending_bin_ev
-                    except Exception:
-                        pending_bin_ev = None
-                        continue
-                    pending_bin_ev = None
-                    now_ts = time.time()
+                    json_part = pkt.decode("utf-8", errors="ignore")
                 else:
                     if pkt == "2":
                         ws.send("3")
                         last_ping = time.time()
                         continue
-                    if pkt.startswith("451-"):
+                    if pkt.startswith("42"):
+                        json_part = pkt[2:]
+                    elif pkt.startswith("451-"):
+                        json_part = pkt[4:]
+                    elif pkt.startswith("[") or pkt.startswith("{"):
+                        json_part = pkt
+                    else:
+                        continue
+                try:
+                    pl = json.loads(json_part)
+                except Exception:
+                    continue
+                if not subscribed and ((isinstance(pl, list) and len(pl) >= 1 and pl[0] == "successauth") or (isinstance(pl, dict) and "uid" in pl)):
+                    subscribed = True
+                    PO_STATE["connected"] = True
+                    PO_STATE["status"] = "PO LIVE"
+                    ws.send('42["ps"]')
+                    cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                    ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
+                    for s_item in (list(PO_OTC_PAIRS.values())[:50] + list(PO_REAL_MAP.values())[:35]):
                         try:
-                            hdr = json.loads(pkt[4:])
-                            if isinstance(hdr, list) and hdr:
-                                pending_bin_ev = hdr[0]
+                            ws.send(f'42["subscribeSymbol","{s_item}"]')
                         except Exception:
-                            pending_bin_ev = None
-                        continue
-                    if not pkt.startswith("42"):
-                        continue
-                    try:
-                        payload = json.loads(pkt[2:])
-                    except Exception:
-                        continue
-                    if not isinstance(payload, list) or len(payload) < 2:
-                        continue
-                    ev, data = payload[0], payload[1]
-                    now_ts = time.time()
-                if ev == "updateAssets" and isinstance(data, list):
+                            pass
+                elif isinstance(pl, list) and len(pl) >= 1 and isinstance(pl[0], list) and len(pl[0]) >= 3:
+                    # Live tick stream: [["EURUSD_otc", ts, price], ...] or [["EURUSD_otc", 1, "EUR/USD", ...]]
+                    if isinstance(pl[0][1], (int, float)) and isinstance(pl[0][2], (int, float)):
+                        for tick in pl:
+                            if isinstance(tick, list) and len(tick) >= 3:
+                                _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
+                    elif len(pl[0]) >= 6:
+                        new_otc, new_real = {}, {}
+                        for item in pl:
+                            if not isinstance(item, list) or len(item) < 6:
+                                continue
+                            sym = str(item[1])
+                            payout = int(item[5] or 0)
+                            is_open = bool(item[14]) if len(item) > 14 else True
+                            if is_open and payout > 0:
+                                lbl = _format_label(sym)
+                                LIVE_PAYOUTS[lbl] = payout
+                                if sym.endswith("_otc"):
+                                    new_otc[lbl] = sym
+                                else:
+                                    new_real[lbl] = sym
+                                try:
+                                    ws.send(f'42["subscribeSymbol","{sym}"]')
+                                except Exception:
+                                    pass
+                        if new_otc:
+                            PO_OTC_PAIRS.update(new_otc)
+                        if new_real:
+                            PO_REAL_MAP.update(new_real)
+                elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list):
                     new_otc, new_real = {}, {}
-                    for item in data:
+                    for item in pl[1]:
                         if not isinstance(item, list) or len(item) < 6:
                             continue
                         sym = str(item[1])
@@ -222,17 +234,22 @@ def _po_stream_loop():
                                 new_otc[lbl] = sym
                             else:
                                 new_real[lbl] = sym
+                            try:
+                                ws.send(f'42["subscribeSymbol","{sym}"]')
+                            except Exception:
+                                pass
                     if new_otc:
                         PO_OTC_PAIRS.update(new_otc)
                     if new_real:
                         PO_REAL_MAP.update(new_real)
-                elif ev == "updateStream" and isinstance(data, list):
-                    for tick in data:
+                elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateStream" and isinstance(pl[1], list):
+                    for tick in pl[1]:
                         if isinstance(tick, list) and len(tick) >= 3:
                             _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
-                elif ev in ("loadHistoryPeriod", "updateHistoryNew") and isinstance(data, dict):
-                    h_sym = str(data.get("asset") or data.get("symbol") or PO_STATE.get("cur_asset") or "")
-                    pts = data.get("data") or data.get("history") or data.get("candles") or []
+                elif isinstance(pl, dict) and ("data" in pl or "history" in pl or "candles" in pl):
+                    h_sym = str(pl.get("asset") or pl.get("symbol") or PO_STATE.get("cur_asset") or "")
+                    pts = pl.get("data") or pl.get("history") or pl.get("candles") or []
+                    now_ts = time.time()
                     if h_sym and isinstance(pts, list):
                         for pt in pts:
                             if isinstance(pt, list) and len(pt) >= 2:
