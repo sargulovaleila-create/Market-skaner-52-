@@ -863,6 +863,8 @@ async def main(page: ft.Page):
 
         all_names = list(po_engine.PO_REAL_MAP.keys()) if state["po_mode"] == "REAL" else list(po_engine.PO_OTC_PAIRS.keys())
         all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
+        if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS:
+            state["po_selected"] = all_names[0]
         if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS and all_names[0] in po_engine.LIVE_PAYOUTS:
             state["po_selected"] = all_names[0]
         q_filter = (state.get("po_search") or "").strip().upper()
