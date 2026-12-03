@@ -1027,8 +1027,7 @@ async def main(page: ft.Page):
         bgcolor="#050608", expand=True, alignment=ft.alignment.center, opacity=1.0, animate_opacity=ft.Animation(450, ft.AnimationCurve.EASE_OUT),
     )
 
-    page.navigation_bar.visible = False
-    page.appbar.visible = False
+    if page.appbar: page.appbar.visible = False
     page.add(splash_screen)
     page.update()
 
@@ -1052,8 +1051,7 @@ async def main(page: ft.Page):
     await asyncio.sleep(0.35)
 
     page.controls.clear()
-    page.appbar.visible = True
-    page.navigation_bar.visible = True
+    if page.appbar: page.appbar.visible = True
     radar_title = ft.Text("", size=12, weight=ft.FontWeight.BOLD, color="#F8FAFC")
     radar_sub = ft.Text("", size=10, color="#93C5FD")
     radar_state = {"pair": None, "seen": {}}
