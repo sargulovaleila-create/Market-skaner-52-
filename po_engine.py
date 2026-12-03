@@ -36,7 +36,7 @@ _FX_LIST = [
 
 PO_REAL_MAP = {}
 PO_OTC_PAIRS = {
-    "OTC: AED/CNY OTC": "AEDCNY_otc",}
+    "OTC: AED/CNY OTC": "__none__",}
 
 for _fx in _FX_LIST:
     _pair_lbl = f"{_fx[:3]}/{_fx[3:]}"
@@ -77,7 +77,7 @@ def _record_tick(sym: str, ts: float, val: float):
     if len(arr) > 4000: del arr[:-3000]
 
 def _subscribe_asset(asset: str):
-    if not asset or asset == "AEDCNY_otc":
+    if not asset or asset == "__none__":
         return
     PO_STATE["cur_asset"] = asset
     PO_STATE["pending_sub"] = asset
@@ -195,7 +195,7 @@ async def _po_async_worker():
                         PO_STATE["connected"] = True
                         PO_STATE["status"] = "PO LIVE"; last_good_url = url
                         cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
-                        if cur_a == "AEDCNY_otc":
+                        if cur_a == "__none__":
                             cur_a = "EURUSD_otc"
                         await ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
                         await ws.send(f'42["subscribeSymbol","{cur_a}"]')

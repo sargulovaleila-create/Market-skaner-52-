@@ -104,74 +104,52 @@ def _build_ind_strip(bundle: dict, price_dir: int = 0) -> ft.Container:
         padding=6,
     )
 
-def build_candle_canvas(bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
-    candles = bundle.get("candles") or []
-    if not candles:
-        return cv.Canvas([], width=width, height=height)
-    bb_up = bundle["bb_up"]
-    bb_mid = bundle["bb_mid"]
-    bb_low = bundle["bb_low"]
-    ema9 = bundle["ema9"]
-    ema21 = bundle["ema21"]
+def build_candle_canvas(dict_bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
+    candles = dict_bundle.get("candles") or []
+    vals = []
+    for c in candles:
+        if isinstance(c, (list, tuple)) and len(c) >= 4:
+            vals.append(float(c[4] if len(c) >= 5 else c[3]))
+        elif isinstance(c, dict) and "close" in c:
+            vals.append(float(c["close"]))
+    if not vals:
+        vals = [1.0, 1.0]
+    if len(vals) == 1:
+        vals = [vals[0], vals[0]]
 
-    all_vals = [c[1] for c in candles] + [c[2] for c in candles] + bb_up + bb_low
-    hi = max(all_vals)
-    lo = min(all_vals)
-    span = (hi - lo) or 1e-6
-    pad_t, pad_b = 14, 14
-    plot_h = height - pad_t - pad_b
-    plot_w = width - 16
-    n = len(candles)
-    step_x = plot_w / max(1, n)
+    hi = max(vals)
+    lo = min(vals)
+    span = (hi - lo) if (hi - lo) > 1e-12 else max(abs(hi) * 1e-5, 1e-6)
+    pad_t, pad_b = 18.0, 18.0
+    plot_h = max(10.0, height - pad_t - pad_b)
+    n = len(vals)
+    step_x = float(width) / max(1, n - 1)
 
     def y_of(v: float) -> float:
         return pad_t + (hi - v) / span * plot_h
 
     shapes = [
-        cv.Rect(0, 0, width, height, border_radius=12, paint=ft.Paint(color="#090C14")),
+        cv.Rect(0.0, 0.0, width, height, border_radius=12, paint=ft.Paint(color="#090D16")),
     ]
     for g in range(1, 4):
-        gy = pad_t + plot_h * (g / 4)
-        shapes.append(cv.Line(8, gy, width - 8, gy, paint=ft.Paint(color="#1E2536", stroke_width=1)))
+        gy = pad_t + plot_h * (g / 4.0)
+        shapes.append(cv.Line(0.0, gy, width, gy, paint=ft.Paint(color="#182032", stroke_width=1)))
 
-    def add_poly(series, color, w=1.3):
-        for i in range(1, len(series)):
-            x1 = 8 + (i - 0.5) * step_x
-            x2 = 8 + (i + 0.5) * step_x
-            shapes.append(
-                cv.Line(x1, y_of(series[i - 1]), x2, y_of(series[i]), paint=ft.Paint(color=color, stroke_width=w))
-            )
+    for i in range(n - 1):
+        x1 = i * step_x
+        x2 = (i + 1) * step_x
+        y1 = y_of(vals[i])
+        y2 = y_of(vals[i + 1])
+        shapes.append(cv.Line(x1, y1, x2, y2, paint=ft.Paint(color="#44EF4444", stroke_width=6.0)))
+        shapes.append(cv.Line(x1, y1, x2, y2, paint=ft.Paint(color="#EF4444", stroke_width=2.4)))
 
-    add_poly(bb_up, "#3B82F688", 1.1)
-    add_poly(bb_mid, "#64748B77", 1.0)
-    add_poly(bb_low, "#3B82F688", 1.1)
-    add_poly(ema9, "#F59E0B", 1.4)
-    add_poly(ema21, "#A855F7", 1.4)
+    last_x = float(width) - 4.0
+    last_y = y_of(vals[-1])
+    shapes.append(cv.Circle(last_x, last_y, 6.5, paint=ft.Paint(color="#55EF4444")))
+    shapes.append(cv.Circle(last_x, last_y, 3.2, paint=ft.Paint(color="#FF5555")))
 
-    body_w = max(3.0, step_x * 0.62)
-    for i, c in enumerate(candles):
-        o, h, l, cl = c[0], c[1], c[2], c[3]
-        cx = 8 + (i + 0.5) * step_x
-        col = "#2563EB" if cl >= o else "#EF4444"
-        shapes.append(cv.Line(cx, y_of(h), cx, y_of(l), paint=ft.Paint(color=col, stroke_width=1.3)))
-        top_y = y_of(max(o, cl))
-        bot_y = max(top_y + 1.8, y_of(min(o, cl)))
-        shapes.append(cv.Rect(cx - body_w / 2, top_y, body_w, bot_y - top_y, paint=ft.Paint(color=col)))
+    return cv.Canvas(shapes=shapes, width=width, height=height)
 
-    sup_lvl = bundle.get("sup_lvl")
-    res_lvl = bundle.get("res_lvl")
-    if sup_lvl and lo <= sup_lvl <= hi:
-        sy = y_of(sup_lvl)
-        shapes.append(cv.Line(8, sy, width - 8, sy, paint=ft.Paint(color="#38BDF8AA", stroke_width=1.3)))
-    if res_lvl and lo <= res_lvl <= hi:
-        ry = y_of(res_lvl)
-        shapes.append(cv.Line(8, ry, width - 8, ry, paint=ft.Paint(color="#EF4444AA", stroke_width=1.3)))
-    last_c = candles[-1]
-    ly = y_of(last_c[3])
-    live_col = "#22C55E" if last_c[3] >= last_c[0] else "#EF4444"
-    shapes.append(cv.Line(8, ly, width - 8, ly, paint=ft.Paint(color=live_col + "AA", stroke_width=1.2)))
-    shapes.append(cv.Circle(width - 10, ly, 3.5, paint=ft.Paint(color=live_col)))
-    return cv.Canvas(shapes, width=width, height=height)
 
 
 async def main(page: ft.Page):
@@ -868,7 +846,7 @@ async def main(page: ft.Page):
 
         all_names = list(po_engine.PO_REAL_MAP.keys()) if state["po_mode"] == "REAL" else list(po_engine.PO_OTC_PAIRS.keys())
         all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
-        if all_names and (state.get("po_selected") not in po_engine.LIVE_PAYOUTS or "AED/CNY" in str(state.get("po_selected"))):
+        if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS:
             state["po_selected"] = all_names[0]
         if all_names and state.get("po_selected") not in po_engine.LIVE_PAYOUTS and all_names[0] in po_engine.LIVE_PAYOUTS:
             state["po_selected"] = all_names[0]
