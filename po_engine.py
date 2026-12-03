@@ -223,9 +223,12 @@ def _po_stream_loop():
                             PO_STATE["connected"] = True
                             PO_STATE["status"] = "PO LIVE"
                             cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                            top_syms = [cur_a] + [v for v in list(PO_OTC_PAIRS.values())[:40] + list(PO_REAL_MAP.values())[:20] if v != cur_a]
                             try:
                                 ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                                ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                                for _sym in top_syms:
+                                    ws.send(f'42["subscribeSymbol","{_sym}"]')
+                                    time.sleep(0.03)
                             except Exception:
                                 pass
                 elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list):
