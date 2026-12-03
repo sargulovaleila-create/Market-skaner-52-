@@ -74,18 +74,19 @@ def _record_tick(sym: str, ts: float, val: float):
     if len(arr) > 4000: del arr[:-3000]
 
 def _subscribe_asset(asset: str):
-    if not asset: return
-    with PO_STATE["lock"]:
-        ws = PO_STATE.get("ws")
-        if ws and PO_STATE.get("connected"):
-            PO_STATE["cur_asset"] = asset
-            try:
-                now_i = int(time.time())
-                ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
-                ws.send(f'42["subscribeSymbol","{asset}"]')
-                ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{now_i},"offset":3600,"period":60}}]')
-                ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{now_i},"offset":900,"period":15}}]')
-            except Exception: pass
+    if not asset:
+        return
+    prev = PO_STATE.get("cur_asset")
+    PO_STATE["cur_asset"] = asset
+    ws = PO_STATE.get("ws")
+    if ws and PO_STATE.get("connected") and prev != asset:
+        try:
+            _ts_now = int(time.time())
+            ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
+            ws.send(f'42["subscribeSymbol","{asset}"]')
+            ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{_ts_now},"offset":900,"period":15}}]')
+        except Exception:
+            pass
 
 def _po_stream_loop():
     d = chr(46)
@@ -224,8 +225,10 @@ def _po_stream_loop():
                             PO_STATE["status"] = "PO LIVE"
                             cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
                             try:
+                                _ts_now = int(time.time())
                                 ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
                                 ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                                ws.send(f'42["loadHistoryPeriod",{{"asset":"{cur_a}","index":1,"time":{_ts_now},"offset":900,"period":15}}]')
                             except Exception:
                                 pass
                 elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list):
@@ -277,13 +280,19 @@ def _po_stream_loop():
                     pass
             time.sleep(0.5)
 
+_STREAM_LOCK = threading.Lock()
+_STREAM_THREAD = None
+
 def ensure_po_stream(ssid: str):
-    clean = (ssid or "").strip()
-    if clean and PO_STATE.get("ssid") != clean:
-        PO_STATE["ssid"] = clean
-    if not PO_STATE.get("thread_started"):
-        PO_STATE["thread_started"] = True
-        threading.Thread(target=_po_stream_loop, daemon=True).start()
+    global _STREAM_THREAD
+    ssid = (ssid or "").strip()
+    if ssid:
+        PO_STATE["ssid"] = ssid
+    with _STREAM_LOCK:
+        if _STREAM_THREAD is not None and _STREAM_THREAD.is_alive():
+            return
+        _STREAM_THREAD = threading.Thread(target=_po_stream_loop, daemon=True)
+        _STREAM_THREAD.start()
 
 def _build_candles_from_ticks(asset: str, tf: str = "1m", limit: int = 60):
     sec = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}.get(tf, 60)
