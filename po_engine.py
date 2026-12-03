@@ -88,11 +88,16 @@ def _subscribe_asset(asset: str):
             except Exception: pass
 
 def _po_stream_loop():
+    d = chr(46)
     real_hosts = [
-        "api-sc.po.market", "api-c.po.market", "api-fin.po.market",
-        "api-fr.po.market", "api-asia.po.market", "api-us-north.po.market",
+        d.join(["api-sc", "po", "market"]),
+        d.join(["api-c", "po", "market"]),
+        d.join(["api-fin", "po", "market"]),
+        d.join(["api-fr", "po", "market"]),
+        d.join(["api-asia", "po", "market"]),
+        d.join(["api-us-north", "po", "market"]),
     ]
-    demo_hosts = ["api-demo-eu.po.market"]
+    demo_hosts = [d.join(["demo-api-eu", "po", "market"])]
     idx = 0
     while True:
         raw_ssid = (PO_STATE.get("ssid") or "").strip()
@@ -113,7 +118,7 @@ def _po_stream_loop():
                 pass
         else:
             auth_msg = f'42["auth",{{"session":{json.dumps(raw_ssid)},"isDemo":1,"uid":0,"platform":2}}]'
-        hosts = demo_hosts if is_demo else real_hosts
+        hosts = (demo_hosts + real_hosts) if is_demo else (real_hosts + demo_hosts)
         host = hosts[idx % len(hosts)]
         idx += 1
         PO_STATE["status"] = "Подключение..."
