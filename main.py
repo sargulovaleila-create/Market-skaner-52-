@@ -1084,6 +1084,19 @@ async def main(page: ft.Page):
     page.run_task(candle_timer_loop)
     page.run_task(outcome_checker_loop)
     if state.get("ssid"): po_engine.ensure_po_stream(state["ssid"])
+
+async def _keep_alive_loop():
+    import os, urllib.request
+    while True:
+        await asyncio.sleep(240)
+        ext = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+        if ext:
+            try:
+                await asyncio.to_thread(urllib.request.urlopen, ext, timeout=8)
+            except Exception:
+                pass
+
+    page.run_task(_keep_alive_loop)
     page.run_task(signal_radar_loop)
     await render_tab()
 

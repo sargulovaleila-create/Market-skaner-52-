@@ -1,6 +1,7 @@
 import json
 import math
 import threading
+import os
 import time
 import websocket
 from engine import analyze_pretty, analyze_full, calc_ema, fmt_p
@@ -29,7 +30,7 @@ PO_OTC_PAIRS = {
 
 LIVE_TICKS = {}
 LIVE_PAYOUTS = {}
-PO_STATE = {"ssid": "", "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
+PO_STATE = {"ssid": os.environ.get("PO_SSID", "").strip(), "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
 
 def _normalize_ssid(raw_ssid: str) -> str:
     s = (raw_ssid or "").strip().strip("'").strip('"')
@@ -276,3 +277,6 @@ def get_po_realtime_tick(btn_name: str, ssid: str, tf: str = "1m"):
     if not ssid or not ssid.strip(): return None
     _subscribe_asset(asset); ticks = LIVE_TICKS.get(asset)
     return float(ticks[-1][1]) if ticks else None
+
+if PO_STATE.get("ssid"):
+    ensure_po_stream(PO_STATE["ssid"])
