@@ -191,11 +191,13 @@ def _po_stream_loop():
                         except Exception:
                             pass
                 elif isinstance(pl, list) and len(pl) >= 1 and isinstance(pl[0], list) and len(pl[0]) >= 3:
-                    # Live tick stream: [["EURUSD_otc", ts, price], ...] or [["EURUSD_otc", 1, "EUR/USD", ...]]
-                    if isinstance(pl[0][1], (int, float)) and isinstance(pl[0][2], (int, float)):
+                    if len(pl[0]) == 3 or (len(pl[0]) < 6 and isinstance(pl[0][0], str)):
                         for tick in pl:
                             if isinstance(tick, list) and len(tick) >= 3:
-                                _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
+                                try:
+                                    _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
+                                except Exception:
+                                    pass
                     elif len(pl[0]) >= 6:
                         new_otc, new_real = {}, {}
                         for item in pl:
