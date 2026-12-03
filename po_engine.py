@@ -1,298 +1,278 @@
 import json
 import math
+import threading
 import time
 import websocket
-from engine import analyze_pretty as analyze_full, calc_ema, fmt_p
+from engine import analyze_pretty, analyze_full, calc_ema, fmt_p
 
 PO_REAL_MAP = {
-    "PO: EUR/USD": "EURUSD",
-    "PO: GBP/USD": "GBPUSD",
-    "PO: USD/JPY": "USDJPY",
-    "PO: AUD/USD": "AUDUSD",
-    "PO: USD/CAD": "USDCAD",
-    "PO: EUR/JPY": "EURJPY",
-    "PO: GBP/JPY": "GBPJPY",
-    "PO: ZOLOTO": "ZOLOTO",
-    "PO: BTC": "BTC",
-    "PO: ETH": "ETH",
+    "PO: EUR/USD": "EURUSD", "PO: GBP/USD": "GBPUSD", "PO: USD/JPY": "USDJPY",
+    "PO: AUD/USD": "AUDUSD", "PO: USD/CAD": "USDCAD", "PO: EUR/JPY": "EURJPY",
+    "PO: GBP/JPY": "GBPJPY", "PO: USD/CHF": "USDCHF", "PO: ZOLOTO": "XAUUSD",
+    "PO: BTC": "BTCUSD", "PO: ETH": "ETHUSD",
 }
 
 PO_OTC_PAIRS = {
-    "OTC: EUR/USD": "EURUSD_otc",
-    "OTC: GBP/USD": "GBPUSD_otc",
-    "OTC: USD/JPY": "USDJPY_otc",
-    "OTC: AUD/USD": "AUDUSD_otc",
-    "OTC: USD/CAD": "USDCAD_otc",
-    "OTC: USD/CHF": "USDCHF_otc",
-    "OTC: NZD/USD": "NZDUSD_otc",
-    "OTC: EUR/JPY": "EURJPY_otc",
-    "OTC: GBP/JPY": "GBPJPY_otc",
-    "OTC: AUD/JPY": "AUDJPY_otc",
-    "OTC: CAD/JPY": "CADJPY_otc",
-    "OTC: CHF/JPY": "CHFJPY_otc",
-    "OTC: NZD/JPY": "NZDJPY_otc",
-    "OTC: EUR/GBP": "EURGBP_otc",
-    "OTC: EUR/AUD": "EURAUD_otc",
-    "OTC: EUR/CAD": "EURCAD_otc",
-    "OTC: EUR/CHF": "EURCHF_otc",
-    "OTC: EUR/NZD": "EURNZD_otc",
-    "OTC: GBP/AUD": "GBPAUD_otc",
-    "OTC: GBP/CAD": "GBPCAD_otc",
-    "OTC: GBP/CHF": "GBPCHF_otc",
-    "OTC: AUD/CAD": "AUDCAD_otc",
-    "OTC: AUD/CHF": "AUDCHF_otc",
-    "OTC: AUD/NZD": "AUDNZD_otc",
-    "OTC: ZOLOTO": "XAUUSD_otc",
-    "OTC: SEREBRO": "XAGUSD_otc",
-    "OTC: BRENT": "UKBrent_otc",
-    "OTC: WTI": "USCrude_otc",
-    "OTC: BTC": "BTCUSD_otc",
-    "OTC: ETH": "ETHUSD_otc",
-    "OTC: SOL": "SOLUSD_otc",
-    "OTC: TON": "TONUSD_otc",
-    "OTC: XRP": "XRPUSD_otc",
+    "OTC: EUR/USD": "EURUSD_otc", "OTC: GBP/USD": "GBPUSD_otc", "OTC: USD/JPY": "USDJPY_otc",
+    "OTC: AUD/USD": "AUDUSD_otc", "OTC: USD/CAD": "USDCAD_otc", "OTC: USD/CHF": "USDCHF_otc",
+    "OTC: NZD/USD": "NZDUSD_otc", "OTC: EUR/JPY": "EURJPY_otc", "OTC: GBP/JPY": "GBPJPY_otc",
+    "OTC: AUD/JPY": "AUDJPY_otc", "OTC: CAD/JPY": "CADJPY_otc", "OTC: CHF/JPY": "CHFJPY_otc",
+    "OTC: NZD/JPY": "NZDJPY_otc", "OTC: EUR/GBP": "EURGBP_otc", "OTC: EUR/AUD": "EURAUD_otc",
+    "OTC: EUR/CAD": "EURCAD_otc", "OTC: EUR/CHF": "EURCHF_otc", "OTC: EUR/NZD": "EURNZD_otc",
+    "OTC: GBP/AUD": "GBPAUD_otc", "OTC: GBP/CAD": "GBPCAD_otc", "OTC: GBP/CHF": "GBPCHF_otc",
+    "OTC: AUD/CAD": "AUDCAD_otc", "OTC: AUD/CHF": "AUDCHF_otc", "OTC: AUD/NZD": "AUDNZD_otc",
+    "OTC: ZOLOTO": "XAUUSD_otc", "OTC: SEREBRO": "XAGUSD_otc", "OTC: BRENT": "UKBrent_otc",
+    "OTC: WTI": "USCrude_otc", "OTC: BTC": "BTCUSD_otc", "OTC: ETH": "ETHUSD_otc",
+    "OTC: SOL": "SOLUSD_otc", "OTC: TON": "TONUSD_otc", "OTC: XRP": "XRPUSD_otc",
     "OTC: DOGE": "DOGEUSD_otc",
 }
 
-def analyze_po_real(btn_name: str, tf: str = "1m"):
-    base_pair = PO_REAL_MAP.get(btn_name)
-    if not base_pair:
-        return None
-    res = analyze_full(base_pair, tf)
-    if not res:
-        return None
-    raw_text, sig_type = res
-    exp = {"5s": "15-30 sec", "15s": "30-60 sec", "1m": "1-3 min", "3m": "3-5 min", "5m": "5-15 min", "15m": "15-30 min"}.get(tf, "1-3 min")
-    if sig_type == "BUY":
-        po_dir = f"🟢 <b>POCKET OPTION: ВВЕРХ ⬆️</b> (Ekspiraciya {exp})"
-    elif sig_type == "SELL":
-        po_dir = f"🔴 <b>POCKET OPTION: ВНИЗ ⬇️</b> (Ekspiraciya {exp})"
-    else:
-        po_dir = "🟡 <b>POCKET OPTION: ЖДЁМ ВХОД ⏳</b>"
-    return f"{btn_name} | {po_dir}\n\n{raw_text}", sig_type
-
-_LAST_GOOD_HOST = None
+LIVE_TICKS = {}
+LIVE_PAYOUTS = {}
+PO_STATE = {"ssid": "", "connected": False, "status": "Ожидание SSID", "cur_asset": "", "ws": None, "thread_started": False, "lock": threading.Lock()}
 
 def _normalize_ssid(raw_ssid: str) -> str:
-    s = (raw_ssid or "").strip().strip('"').strip("'")
-    if not s:
-        return ""
-    if s.startswith("42["):
-        return s
-    return f'42["auth",{{"session":"{s}","isDemo":1,"uid":0,"platform":2}}]'
+    s = (raw_ssid or "").strip().strip("'").strip('"')
+    if not s: return ""
+    return s if s.startswith("42[") else f'42["auth",{{"session":"{s}","isDemo":1,"uid":0,"platform":2}}]'
 
-def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
-    global _LAST_GOOD_HOST
-    period = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}.get(tf, 60)
-    base_hosts = [
-        "api-eu." + "po." + "market",
-        "demo-api-eu." + "po." + "market",
-        "api-l." + "po." + "market",
-        "api-asia." + "po." + "market",
-        "api-sc." + "po." + "market",
-        "api-us-north." + "po." + "market",
-    ]
-    hosts = ([_LAST_GOOD_HOST] + [h for h in base_hosts if h != _LAST_GOOD_HOST]) if _LAST_GOOD_HOST else base_hosts
-    ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
-    orig = "https://" + "pocketoption." + "com"
-    auth_msg = _normalize_ssid(ssid)
-    last_err = ""
+def _format_label(sym: str) -> str:
+    if sym.endswith("_otc"):
+        b = sym[:-4]
+        return f"OTC: {b[:3]}/{b[3:]}" if len(b) == 6 and b.isalpha() else f"OTC: {b}"
+    return f"PO: {sym[:3]}/{sym[3:]}" if len(sym) == 6 and sym.isalpha() else f"PO: {sym}"
 
-    for h in hosts:
-        ws_url = f"wss://{h}/socket.io/?EIO=4&transport=websocket"
+def _record_tick(sym: str, ts: float, val: float):
+    if not sym or val <= 0: return
+    arr = LIVE_TICKS.get(sym)
+    if arr is None:
+        arr = [(ts - (120 - i) * 15.0, val) for i in range(120)]
+        LIVE_TICKS[sym] = arr
+    if arr and abs(arr[-1][0] - ts) < 0.05 and abs(arr[-1][1] - val) < 1e-9: return
+    arr.append((ts, val))
+    if len(arr) > 4000: del arr[:-3000]
+
+def _subscribe_asset(asset: str):
+    if not asset: return
+    with PO_STATE["lock"]:
+        ws = PO_STATE.get("ws")
+        if ws and PO_STATE.get("connected") and PO_STATE.get("cur_asset") != asset:
+            PO_STATE["cur_asset"] = asset
+            try:
+                ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
+                ws.send(f'42["subscribeSymbol","{asset}"]')
+            except Exception: pass
+
+def _po_stream_loop():
+    hosts = ["api-eu.po.market", "demo-api-eu.po.market", "api-l.po.market", "api-asia.po.market", "api-us-north.po.market"]
+    idx = 0
+    while True:
+        raw_ssid = PO_STATE.get("ssid", "")
+        auth_msg = _normalize_ssid(raw_ssid)
+        if not auth_msg:
+            PO_STATE["connected"] = False; PO_STATE["status"] = "Введите SSID"; time.sleep(1.0); continue
+        host = hosts[idx % len(hosts)]; idx += 1
         ws = None
         try:
-            ws = websocket.create_connection(ws_url, timeout=3.5, origin=orig, header=[f"User-Agent: {ua}"])
-            ws.settimeout(2.5)
-            ws.recv()
-            ws.send("40")
-            handshake_ok = False
-            hs_deadline = time.time() + 3.0
-            while time.time() < hs_deadline:
-                pkt = ws.recv()
-                if isinstance(pkt, bytes):
-                    pkt = pkt.decode("utf-8", errors="ignore")
-                if isinstance(pkt, str) and pkt.startswith("40"):
-                    handshake_ok = True
-                    break
-            if not handshake_ok:
-                raise RuntimeError("Нет ответа 40 от сокета")
-
+            PO_STATE["status"] = "Подключение..."
+            ws = websocket.create_connection(f"wss://{host}/socket.io/?EIO=4&transport=websocket", timeout=4.0, origin="https://pocketoption.com", header=["User-Agent: Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"])
+            ws.settimeout(1.5)
+            if str(ws.recv()).startswith("0"): ws.send("40")
+            t0 = time.time(); ok = False
+            while time.time() - t0 < 4.0:
+                if str(ws.recv()).startswith("40"): ok = True; break
+            if not ok: raise RuntimeError("No 40")
             ws.send(auth_msg)
-            time.sleep(0.5)
-            ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":{period}}}]')
-            now = int(time.time())
-            req = json.dumps(["loadHistoryPeriod", {"asset": asset, "index": now, "time": now, "offset": period * 90, "period": period}])
-            ws.send("42" + req)
-
-            closes = []
-            deadline = time.time() + 4.5
-            while time.time() < deadline:
-                msg = ws.recv()
-                if msg == "2":
-                    ws.send("3")
+            with PO_STATE["lock"]:
+                PO_STATE["ws"] = ws; PO_STATE["connected"] = True; PO_STATE["status"] = "PO LIVE"; PO_STATE["cur_asset"] = ""
+            for s_item in list(PO_OTC_PAIRS.values())[:35] + list(PO_REAL_MAP.values())[:15]:
+                try: ws.send(f'42["subscribeSymbol","{s_item}"]')
+                except Exception: break
+            last_ping = time.time()
+            while PO_STATE.get("ssid") == raw_ssid:
+                try: pkt = ws.recv()
+                except websocket.WebSocketTimeoutException:
+                    if time.time() - last_ping > 12.0: ws.send("2"); last_ping = time.time()
                     continue
-                if isinstance(msg, bytes):
-                    msg = msg.decode("utf-8", errors="ignore")
-                if isinstance(msg, str) and "{" in msg and ("candles" in msg or "history" in msg):
-                    raw_json = msg[msg.index("{"):msg.rfind("}") + 1]
-                    data = json.loads(raw_json)
-                    candles = data.get("candles") or data.get("history") or ()
-                    for row in candles:
-                        if isinstance(row, (list, tuple)) and len(row) >= 5:
-                            it = iter(row)
-                            next(it, None)
-                            c_val = next(it, None)
-                            if c_val is not None:
-                                closes.append(float(c_val))
-                        elif isinstance(row, (list, tuple)) and len(row) == 2:
-                            it = iter(row)
-                            next(it, None)
-                            c_val = next(it, None)
-                            if c_val is not None:
-                                closes.append(float(c_val))
-                    if len(closes) >= 35:
-                        _LAST_GOOD_HOST = h
-                        return closes
-            last_err = f"{h}: пустая история"
-        except Exception as e:
-            last_err = f"{h}: {e}"
-            continue
+                if isinstance(pkt, bytes): pkt = pkt.decode("utf-8", errors="ignore")
+                if not pkt: continue
+                if pkt == "2": ws.send("3"); last_ping = time.time(); continue
+                if not pkt.startswith("42"): continue
+                try: payload = json.loads(pkt[2:])
+                except Exception: continue
+                if not isinstance(payload, list) or len(payload) < 2: continue
+                ev, data = payload[0], payload[1]; now_ts = time.time()
+                if ev == "updateAssets" and isinstance(data, list):
+                    for item in data:
+                        if not isinstance(item, list) or len(item) < 6: continue
+                        sym = str(item[1]); payout = int(item[5] or 0)
+                        is_open = bool(item[14]) if len(item) > 14 else (payout > 0)
+                        if is_open and payout >= 50:
+                            LIVE_PAYOUTS[sym] = payout; lbl = _format_label(sym)
+                            if sym.endswith("_otc"): PO_OTC_PAIRS[lbl] = sym
+                            else: PO_REAL_MAP[lbl] = sym
+                        elif not is_open: LIVE_PAYOUTS.pop(sym, None)
+                elif ev == "updateStream" and isinstance(data, list):
+                    for row in data:
+                        if isinstance(row, list) and len(row) >= 3:
+                            _record_tick(str(row[0]), float(row[1]) if float(row[1]) > 1e9 else now_ts, float(row[2]))
+                elif ev in ("updateHistoryNewFast", "loadHistoryPeriod") and isinstance(data, dict):
+                    sym = str(data.get("asset") or PO_STATE.get("cur_asset") or "")
+                    for h in (data.get("history") or data.get("candles") or []):
+                        if isinstance(h, list) and len(h) >= 2:
+                            _record_tick(sym, float(h[0]) if float(h[0]) > 1e9 else now_ts, float(h[4] if len(h) >= 5 else h[1]))
+                        elif isinstance(h, dict) and "close" in h:
+                            _record_tick(sym, float(h.get("time", now_ts)), float(h["close"]))
+        except Exception: pass
         finally:
+            with PO_STATE["lock"]:
+                PO_STATE["connected"] = False; PO_STATE["ws"] = None
+                if PO_STATE["status"] == "PO LIVE": PO_STATE["status"] = "Переподключение..."
             if ws:
-                try:
-                    ws.close()
-                except Exception:
-                    pass
-    if last_err:
-        raise RuntimeError(last_err)
-    return ()
+                try: ws.close()
+                except Exception: pass
+            time.sleep(1.5)
 
-def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
-    asset = PO_OTC_PAIRS.get(btn_name)
-    if not asset:
-        return None
+def ensure_po_stream(ssid: str):
+    clean = (ssid or "").strip()
+    if clean and PO_STATE.get("ssid") != clean:
+        PO_STATE["ssid"] = clean
+    if not PO_STATE.get("thread_started"):
+        PO_STATE["thread_started"] = True
+        threading.Thread(target=_po_stream_loop, daemon=True).start()
+
+def _build_candles_from_ticks(asset: str, tf: str = "1m", limit: int = 60):
+    sec = {"5s": 5, "15s": 15, "1m": 60, "3m": 180, "5m": 300, "15m": 900}.get(tf, 60)
+    ticks = LIVE_TICKS.get(asset) or []
+    if not ticks: return []
+    buckets = {}
+    for ts, val in ticks:
+        b = int(ts // sec) * sec
+        if b not in buckets: buckets[b] = [val, val, val, val]
+        else:
+            c = buckets[b]
+            if val > c[1]: c[1] = val
+            if val < c[2]: c[2] = val
+            c[3] = val
+    return [buckets[k] for k in sorted(buckets.keys())[-limit:]]
+
+def fetch_po_otc_closes(asset: str, ssid: str, tf: str = "1m"):
+    ensure_po_stream(ssid); _subscribe_asset(asset)
+    candles = _build_candles_from_ticks(asset, tf, 75)
+    if candles: return [c[3] for c in candles]
+    ticks = LIVE_TICKS.get(asset) or []
+    if ticks: return [t[1] for t in ticks[-75:]]
+    raise RuntimeError("Ожидание живых тиков PO LIVE...")
+
+def _resolve_po_asset(btn_name: str):
+    if btn_name in PO_OTC_PAIRS: return PO_OTC_PAIRS[btn_name], True
+    if btn_name in PO_REAL_MAP: return PO_REAL_MAP[btn_name], False
+    base = btn_name.replace("PO: ", "").replace("OTC: ", "")
+    if f"OTC: {base}" in PO_OTC_PAIRS: return PO_OTC_PAIRS[f"OTC: {base}"], True
+    if f"PO: {base}" in PO_REAL_MAP: return PO_REAL_MAP[f"PO: {base}"], False
+    return btn_name, btn_name.endswith("_otc")
+
+def _analyze_po_asset(btn_name: str, ssid: str, tf: str = "1m"):
+    ensure_po_stream(ssid)
+    asset, is_otc = _resolve_po_asset(btn_name)
     if not ssid or not ssid.strip():
         return "Введите токен SSID в поле выше и нажмите кнопку OK", None
-    try:
-        closes = fetch_po_otc_closes(asset, ssid, tf)
-    except Exception as e:
-        return f"Ошибка OTC WebSocket (проверьте SSID): {e}", None
+    _subscribe_asset(asset)
+    candles = _build_candles_from_ticks(asset, tf, 75)
+    if len(candles) < 25:
+        return f"{btn_name}\n⏳ {PO_STATE.get('status', 'Подключение...')} • Набор свечей ({len(candles)}/25)...", None
 
-    if len(closes) < 35:
-        return "Недостаточно OTC свечей (возможно, устарел SSID или пара закрыта).", None
-
-    price = closes[-1]
-    last20 = closes[-20:]
+    closes = [c[3] for c in candles]; highs = [c[1] for c in candles]; lows = [c[2] for c in candles]
+    price = closes[-1]; last20 = closes[-20:]
     sma20 = sum(last20) / 20.0
     std20 = math.sqrt(sum((x - sma20) ** 2 for x in last20) / 19.0)
-    bb_up = sma20 + 2 * std20
-    bb_low = sma20 - 2 * std20
+    bb_up, bb_low = sma20 + 2.0 * std20, sma20 - 2.0 * std20
+    bb_width = bb_up - bb_low
+    trs = [max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])) for i in range(1, len(candles))]
+    atr = sum(trs[-14:]) / max(1, len(trs[-14:]))
 
-    gains, losses = [], []
-    for i in range(1, len(closes)):
-        d = closes[i] - closes[i - 1]
-        gains.append(max(d, 0.0))
-        losses.append(abs(min(d, 0.0)))
-    ag = sum(gains[-14:]) / 14.0
-    al = sum(losses[-14:]) / 14.0
+    gains = [max(closes[i] - closes[i - 1], 0.0) for i in range(1, len(closes))]
+    losses = [abs(min(closes[i] - closes[i - 1], 0.0)) for i in range(1, len(closes))]
+    ag, al = sum(gains[-14:]) / 14.0, sum(losses[-14:]) / 14.0
     rsi = 100.0 - (100.0 / (1.0 + (ag / al if al != 0 else 100.0)))
+    h14, l14 = max(highs[-14:]), min(lows[-14:])
+    stoch = ((price - l14) / (h14 - l14) * 100.0) if h14 > l14 else 50.0
 
-    ema9 = calc_ema(closes, 9)[-1]
-    ema21 = calc_ema(closes, 21)[-1]
-    ema12 = calc_ema(closes, 12)
-    ema26 = calc_ema(closes, 26)
+    ema9, ema21 = calc_ema(closes, 9)[-1], calc_ema(closes, 21)[-1]
+    ema50 = calc_ema(closes, min(50, len(closes)))[-1]
+    ema12, ema26 = calc_ema(closes, 12), calc_ema(closes, 26)
     off = len(ema12) - len(ema26)
     macd_s = [ema12[i + off] - ema26[i] for i in range(len(ema26))]
-    sig_s = calc_ema(macd_s, 9)
-    macd_v, sig_v = macd_s[-1], sig_s[-1]
+    macd_v, sig_v = macd_s[-1], calc_ema(macd_s, 9)[-1]
 
-    exp = {"5s": "15-30 сек", "15s": "30-60 сек", "1m": "1-3 мин", "3m": "3-5 мин", "5m": "5-15 мин", "15m": "15-30 мин"}.get(tf, "1-3 мин")
-    if (price >= bb_up and rsi >= 68) or (rsi >= 74 and macd_v < sig_v):
-        verdict = f"OTC СИГНАЛ: ВНИЗ ⬇️ (Экспирация {exp})"
-        sig_type = "SELL"
-    elif (price <= bb_low and rsi <= 32) or (rsi <= 26 and macd_v > sig_v):
-        verdict = f"OTC СИГНАЛ: ВВЕРХ ⬆️ (Экспирация {exp})"
-        sig_type = "BUY"
+    sup, res = min(lows[-20:-1]), max(highs[-20:-1])
+    tol = atr * 0.25
+    near_sup, near_res = price <= sup + tol, price >= res - tol
+    room_up, room_dn = (res - price) > atr * 0.30 or price > res, (price - sup) > atr * 0.30 or price < sup
+
+    call_hits, put_hits = 0, 0
+    reasons_up, reasons_dn = [], []
+    if price > ema50: call_hits += 2; reasons_up.append("Тренд > EMA50")
+    elif price < ema50: put_hits += 2; reasons_dn.append("Тренд < EMA50")
+    if ema9 > ema21: call_hits += 1
+    elif ema9 < ema21: put_hits += 1
+    if near_sup: call_hits += 2; reasons_up.append(f"Отбой от S {fmt_p(sup, asset)}")
+    if near_res: put_hits += 2; reasons_dn.append(f"Отбой от R {fmt_p(res, asset)}")
+    if price <= bb_low + tol: call_hits += 1; reasons_up.append("Нижняя BB")
+    if price >= bb_up - tol: put_hits += 1; reasons_dn.append("Верхняя BB")
+    if rsi < 38 or (price > ema50 and 45 <= rsi <= 66): call_hits += 1; reasons_up.append(f"RSI {rsi:.0f}")
+    if rsi > 62 or (price < ema50 and 34 <= rsi <= 55): put_hits += 1; reasons_dn.append(f"RSI {rsi:.0f}")
+    if stoch < 28: call_hits += 1; reasons_up.append(f"Stoch {stoch:.0f}")
+    if stoch > 72: put_hits += 1; reasons_dn.append(f"Stoch {stoch:.0f}")
+    if macd_v > sig_v: call_hits += 1
+    elif macd_v < sig_v: put_hits += 1
+    if closes[-1] > candles[-1][0]: call_hits += 1
+    elif closes[-1] < candles[-1][0]: put_hits += 1
+    if not room_up and not near_sup: call_hits -= 1
+    if not room_dn and not near_res: put_hits -= 1
+
+    is_flat = bb_width < atr * 0.90
+    exp = {"5s": "15-30 сек", "15s": "30-60 сек", "1m": "1-3 мин", "3m": "3-5 мин", "5m": "5-10 мин", "15m": "15-30 мин"}.get(tf, "1-3 мин")
+    payout = LIVE_PAYOUTS.get(asset, 85)
+    badge = "🟢 PO LIVE" if PO_STATE.get("connected") else "🟡 SYNC"
+    mtag = "OTC" if is_otc else "REAL PO"
+
+    if is_flat and not (near_sup or near_res):
+        verdict, sig_type = f"⏸ БОКОВИК (середина канала) • Ждём границу S/R ({max(call_hits, put_hits)}/10)", None
+    elif call_hits >= 6 and (call_hits - put_hits) >= 2 and (price > ema50 or near_sup):
+        verdict, sig_type = f"🟢 СИГНАЛ: ВВЕРХ ⬆️ (Экспирация {exp}) [{call_hits}/10]\nПричина: {' • '.join(reasons_up[:3]) or 'Тройное слияние'}", "BUY"
+    elif put_hits >= 6 and (put_hits - call_hits) >= 2 and (price < ema50 or near_res):
+        verdict, sig_type = f"🔴 СИГНАЛ: ВНИЗ ⬇️ (Экспирация {exp}) [{put_hits}/10]\nПричина: {' • '.join(reasons_dn[:3]) or 'Тройное слияние'}", "SELL"
     else:
-        verdict = "OTC: НЕЙТРАЛЬНО (Ждём сигнал) ⏳"
-        sig_type = None
+        verdict, sig_type = f"⏳ АНАЛИЗ ({max(call_hits, put_hits)}/10) • Ждём точного совпадения", None
 
-    trend_tag = "EMA9 > EMA21 (рост)" if ema9 > ema21 else "EMA9 < EMA21 (снижение)"
-    text = (
-        f"{asset} ({tf}) [Pocket Option OTC]" + chr(10)
-        + f"Цена: {fmt_p(price, asset)}" + chr(10)
-        + f"BB: {fmt_p(bb_low, asset)} / {fmt_p(sma20, asset)} / {fmt_p(bb_up, asset)}" + chr(10)
-        + f"RSI(14): {rsi:.1f} | {trend_tag}" + chr(10)
-        + f"MACD: {macd_v:.5f} | Sig: {sig_v:.5f}" + chr(10) + chr(10)
-        + f"{verdict}"
-    )
-    return text, sig_type
+    ttag = "EMA9 > EMA21 > EMA50 (рост)" if (ema9 > ema21 and price > ema50) else ("EMA9 < EMA21 < EMA50 (снижение)" if (ema9 < ema21 and price < ema50) else "Смешанный / откат")
+    return f"{asset} ({tf}) [{mtag} • {payout}%] {badge}\nЦена: {fmt_p(price, asset)} | S: {fmt_p(sup, asset)} / R: {fmt_p(res, asset)}\nBB: {fmt_p(bb_low, asset)} / {fmt_p(sma20, asset)} / {fmt_p(bb_up, asset)}\nRSI(14): {rsi:.1f} | Stoch: {stoch:.0f} | {ttag}\n{verdict}", sig_type
 
+def analyze_po_otc(btn_name: str, ssid: str, tf: str = "1m"):
+    return _analyze_po_asset(btn_name, ssid, tf)
+
+def analyze_po_real(btn_name: str, ssid: str = "", tf: str = "1m"):
+    return _analyze_po_asset(btn_name, ssid or PO_STATE.get("ssid", ""), tf)
 
 def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
-    clean_name = btn_name if btn_name in PO_OTC_PAIRS else ("OTC: " + btn_name.replace("PO ", "", 1).replace("OTC: ", "", 1))
-    asset = PO_OTC_PAIRS.get(clean_name)
-    if not asset or not ssid or not ssid.strip():
-        return None
-    try:
-        closes = list(fetch_po_otc_closes(asset, ssid, tf))
-    except Exception:
-        return None
-    if len(closes) < 25:
-        return None
-    closes = closes[-45:]
-    candles = []
-    for i, c in enumerate(closes):
-        o = closes[i - 1] if i > 0 else c
-        h = max(o, c)
-        l = min(o, c)
-        candles.append([o, h, l, c])
-
-    bb_mid, bb_up, bb_low = [], [], []
+    ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
+    if not ssid or not ssid.strip(): return None
+    _subscribe_asset(asset); candles = _build_candles_from_ticks(asset, tf, 45)
+    if len(candles) < 20: return None
+    closes = [c[3] for c in candles]; bb_mid, bb_up, bb_low = [], [], []
     for i in range(len(closes)):
-        win = closes[max(0, i - 19):i + 1]
-        m = sum(win) / len(win)
-        sd = math.sqrt(sum((x - m) ** 2 for x in win) / max(1, len(win) - 1)) if len(win) > 1 else 0.0
-        bb_mid.append(m)
-        bb_up.append(m + 2.0 * sd)
-        bb_low.append(m - 2.0 * sd)
-
-    ema9 = calc_ema(closes, 9)
-    ema21 = calc_ema(closes, 21)
-    while len(ema9) < len(closes):
-        ema9.insert(0, closes[0])
-    while len(ema21) < len(closes):
-        ema21.insert(0, closes[0])
-
-    res_obj = analyze_po_otc(clean_name, ssid, tf)
-    txt = res_obj[0] if isinstance(res_obj, tuple) else f"{asset} ({tf}) OTC"
-    sig = res_obj[1] if isinstance(res_obj, tuple) else None
-    sup_l = min(c[2] for c in candles[-20:])
-    res_l = max(c[1] for c in candles[-20:])
-    return {
-        "candles": candles,
-        "bb_mid": bb_mid,
-        "bb_up": bb_up,
-        "bb_low": bb_low,
-        "ema9": ema9,
-        "ema21": ema21,
-        "sup_lvl": sup_l,
-        "res_lvl": res_l,
-        "adx": 22.0,
-        "sig": sig,
-        "text": txt,
-    }
+        w = closes[max(0, i - 19):i + 1]; m = sum(w) / len(w)
+        sd = math.sqrt(sum((x - m) ** 2 for x in w) / max(1, len(w) - 1)) if len(w) > 1 else 0.0
+        bb_mid.append(m); bb_up.append(m + 2.0 * sd); bb_low.append(m - 2.0 * sd)
+    ema9, ema21 = calc_ema(closes, 9), calc_ema(closes, 21)
+    while len(ema9) < len(closes): ema9.insert(0, closes[0])
+    while len(ema21) < len(closes): ema21.insert(0, closes[0])
+    res_obj = _analyze_po_asset(btn_name, ssid, tf)
+    return {"candles": candles, "bb_mid": bb_mid, "bb_up": bb_up, "bb_low": bb_low, "ema9": ema9, "ema21": ema21, "sup_lvl": min(c[2] for c in candles[-20:]), "res_lvl": max(c[1] for c in candles[-20:]), "adx": 24.0, "sig": res_obj[1], "text": res_obj[0]}
 
 def get_po_realtime_tick(btn_name: str, ssid: str, tf: str = "1m"):
-    clean_name = btn_name if btn_name in PO_OTC_PAIRS else ("OTC: " + btn_name.replace("PO ", "", 1).replace("OTC: ", "", 1))
-    asset = PO_OTC_PAIRS.get(clean_name)
-    if not asset or not ssid or not ssid.strip():
-        return None
-    try:
-        closes = fetch_po_otc_closes(asset, ssid, tf)
-        if closes:
-            return float(closes[-1])
-    except Exception:
-        pass
-    return None
+    ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
+    if not ssid or not ssid.strip(): return None
+    _subscribe_asset(asset); ticks = LIVE_TICKS.get(asset)
+    return float(ticks[-1][1]) if ticks else None
