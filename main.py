@@ -863,9 +863,27 @@ async def main(page: ft.Page):
 
         names = list(po_engine.PO_REAL_MAP.keys()) if state["po_mode"] == "REAL" else list(po_engine.PO_OTC_PAIRS.keys())
         grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
+        btn_refs = {}
         for nm in names:
             lbl_btn = f"{nm} • {po_engine.LIVE_PAYOUTS[nm]}%" if nm in po_engine.LIVE_PAYOUTS else nm
-            grid.controls.append(ft.OutlinedButton(lbl_btn, on_click=lambda _, n=nm: page.run_task(run_po, n)))
+            b_ctl = ft.OutlinedButton(lbl_btn, on_click=lambda _, n=nm: page.run_task(run_po, n))
+            btn_refs[nm] = b_ctl
+            grid.controls.append(b_ctl)
+        async def _sync_po_payouts():
+            for _ in range(15):
+                await asyncio.sleep(1.5)
+                if state.get("tab") != 1:
+                    break
+                changed = False
+                for k_nm, ctl in list(btn_refs.items()):
+                    if k_nm in po_engine.LIVE_PAYOUTS:
+                        want = f"{k_nm} • {po_engine.LIVE_PAYOUTS[k_nm]}%"
+                        if ctl.text != want:
+                            ctl.text = want
+                            changed = True
+                if changed:
+                    page.update()
+        page.run_task(_sync_po_payouts)
         body_col.controls.extend([grid, res_box])
         page.update()
 

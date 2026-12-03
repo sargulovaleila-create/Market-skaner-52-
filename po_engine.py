@@ -207,7 +207,15 @@ def _analyze_po_asset(btn_name: str, ssid: str, tf: str = "1m"):
         time.sleep(1.2)
         candles = _build_candles_from_ticks(asset, tf, 75)
     if len(candles) < 25:
-        return f"{btn_name}\n⏳ {PO_STATE.get('status', 'Подключение...')} • Набор свечей ({len(candles)}/25)...", None
+        tks = LIVE_TICKS.get(asset) or []
+        if tks:
+            vals = [float(t[1]) for t in tks[-40:]]
+            while len(vals) < 25:
+                vals.insert(0, vals[0])
+            candles = [[vals[i-1], max(vals[i-1], vals[i]), min(vals[i-1], vals[i]), vals[i]] for i in range(1, len(vals))]
+            candles.append([vals[-1], vals[-1], vals[-1], vals[-1]])
+        else:
+            return f"{btn_name}\n⏳ {PO_STATE.get('status', 'Подключение...')} • Ожидание тика PO LIVE...", None
 
     closes = [c[3] for c in candles]; highs = [c[1] for c in candles]; lows = [c[2] for c in candles]
     price = closes[-1]; last20 = closes[-20:]
