@@ -120,14 +120,14 @@ def _po_stream_loop():
             is_demo = True
             auth_msg = f'42["auth",{{"session":{json.dumps(ssid)},"isDemo":1,"uid":0,"platform":2}}]'
 
-        urls = demo_urls if is_demo else real_urls
+        urls = (demo_urls + real_urls) if is_demo else (real_urls + demo_urls)
         url = urls[idx % len(urls)]
         idx += 1
         ws = None
         try:
             ws = websocket.create_connection(
                 url,
-                timeout=25,
+                timeout=8,
                 origin="https://pocketoption.com",
                 header=[
                     "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
