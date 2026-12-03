@@ -183,13 +183,9 @@ def _po_stream_loop():
                     PO_STATE["connected"] = True
                     PO_STATE["status"] = "PO LIVE"
                     ws.send('42["ps"]')
-                    cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                    cur_a = PO_STATE.get("cur_asset") or "AEDCNY_otc"
                     ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
-                    for s_item in (list(PO_OTC_PAIRS.values())[:50] + list(PO_REAL_MAP.values())[:35]):
-                        try:
-                            ws.send(f'42["subscribeSymbol","{s_item}"]')
-                        except Exception:
-                            pass
+                    ws.send(f'42["subscribeSymbol","{cur_a}"]')
                 elif isinstance(pl, list) and len(pl) >= 1 and isinstance(pl[0], list) and len(pl[0]) >= 3:
                     if len(pl[0]) == 3 or (len(pl[0]) < 6 and isinstance(pl[0][0], str)):
                         for tick in pl:
@@ -222,7 +218,7 @@ def _po_stream_loop():
                             subscribed = True
                             PO_STATE["connected"] = True
                             PO_STATE["status"] = "PO LIVE"
-                            cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                            cur_a = PO_STATE.get("cur_asset") or "AEDCNY_otc"
                             try:
                                 _ts_now = int(time.time())
                                 ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
