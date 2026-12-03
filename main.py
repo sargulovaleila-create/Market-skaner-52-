@@ -479,7 +479,7 @@ async def main(page: ft.Page):
                 padding=11,
             )
             body_col.controls.append(chart_card)
-        status_txt.value = f"⚡ REAL-TIME: {pair} ({state['tf']}) • Баланс: ${bal_val}"
+        status_txt.value = f"⚡ LIVE ИМПУЛЬС: {pair} ({state['tf']})"
         page.update()
 
     async def live_chart_loop():
@@ -545,7 +545,7 @@ async def main(page: ft.Page):
                 p_val = await asyncio.to_thread(engine.get_realtime_tick, pair)
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.55)
 
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
@@ -919,9 +919,8 @@ async def main(page: ft.Page):
 
         async def run_asset(asset_name: str):
             state["po_selected"] = asset_name
-            if sub == "FOREX":
-                await open_asset(asset_name)
-                return
+            await open_asset(asset_name)
+            return
             status_txt.value = f"Pocket Option ({sub}): {asset_name}..."
             page.update()
             if sub == "PO":
