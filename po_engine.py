@@ -84,7 +84,6 @@ def _subscribe_asset(asset: str):
             _ts_now = int(time.time())
             ws.send(f'42["changeSymbol",{{"asset":"{asset}","period":60}}]')
             ws.send(f'42["subscribeSymbol","{asset}"]')
-            ws.send(f'42["loadHistoryPeriod",{{"asset":"{asset}","index":1,"time":{_ts_now},"offset":900,"period":15}}]')
         except Exception:
             pass
 
@@ -228,7 +227,6 @@ def _po_stream_loop():
                                 _ts_now = int(time.time())
                                 ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
                                 ws.send(f'42["subscribeSymbol","{cur_a}"]')
-                                ws.send(f'42["loadHistoryPeriod",{{"asset":"{cur_a}","index":1,"time":{_ts_now},"offset":900,"period":15}}]')
                             except Exception:
                                 pass
                 elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list):
