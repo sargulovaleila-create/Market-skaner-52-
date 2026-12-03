@@ -76,7 +76,7 @@ def _subscribe_asset(asset: str):
     if not asset: return
     with PO_STATE["lock"]:
         ws = PO_STATE.get("ws")
-        if ws and PO_STATE.get("connected") and PO_STATE.get("cur_asset") != asset:
+        if ws and PO_STATE.get("connected"):
             PO_STATE["cur_asset"] = asset
             try:
                 now_i = int(time.time())
@@ -284,30 +284,45 @@ def analyze_po_real(btn_name: str, ssid: str = "", tf: str = "1m"):
 
 def get_po_chart_bundle(btn_name: str, ssid: str, tf: str = "1m"):
     ssid = (ssid or PO_STATE.get("ssid", "")).strip()
-    ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
-    if not ssid or not ssid.strip(): return None
-    _subscribe_asset(asset); candles = _build_candles_from_ticks(asset, tf, 45)
-    if len(candles) < 20 and PO_STATE.get("connected"):
-        time.sleep(1.2)
-        candles = _build_candles_from_ticks(asset, tf, 45)
-    if len(candles) < 20: return None
-    closes = [c[3] for c in candles]; bb_mid, bb_up, bb_low = [], [], []
+    ensure_po_stream(ssid)
+    asset, _ = _resolve_po_asset(btn_name)
+    _subscribe_asset(asset)
+    candles = _build_candles_from_ticks(asset, tf, 60)
+    if len(candles) < 25:
+        tks = LIVE_TICKS.get(asset) or []
+        if tks:
+            vals = [float(t[1]) for t in tks[-40:]]
+            while len(vals) < 25:
+                vals.insert(0, vals[0])
+            candles = [[vals[i-1], max(vals[i-1], vals[i]), min(vals[i-1], vals[i]), vals[i]] for i in range(1, len(vals))]
+            candles.append([vals[-1], vals[-1], vals[-1], vals[-1]])
+        else:
+            candles = [[1.0, 1.0, 1.0, 1.0] for _ in range(25)]
+    txt, sig = analyze_po_otc(btn_name, ssid, tf)
+    closes = [c[3] for c in candles]
+    ema9 = [calc_ema(closes[:i + 1], 9) for i in range(len(closes))]
+    ema21 = [calc_ema(closes[:i + 1], 21) for i in range(len(closes))]
+    bb_up, bb_lo = [], []
     for i in range(len(closes)):
-        w = closes[max(0, i - 19):i + 1]; m = sum(w) / len(w)
-        sd = math.sqrt(sum((x - m) ** 2 for x in w) / max(1, len(w) - 1)) if len(w) > 1 else 0.0
-        bb_mid.append(m); bb_up.append(m + 2.0 * sd); bb_low.append(m - 2.0 * sd)
-    ema9, ema21 = calc_ema(closes, 9), calc_ema(closes, 21)
-    while len(ema9) < len(closes): ema9.insert(0, closes[0])
-    while len(ema21) < len(closes): ema21.insert(0, closes[0])
-    res_obj = _analyze_po_asset(btn_name, ssid, tf)
-    return {"candles": candles, "bb_mid": bb_mid, "bb_up": bb_up, "bb_low": bb_low, "ema9": ema9, "ema21": ema21, "sup_lvl": min(c[2] for c in candles[-20:]), "res_lvl": max(c[1] for c in candles[-20:]), "adx": 24.0, "sig": res_obj[1], "text": res_obj[0]}
+        w = closes[max(0, i - 19):i + 1]
+        m = sum(w) / len(w)
+        std = math.sqrt(sum((x - m) ** 2 for x in w) / len(w)) if len(w) > 1 else 0.0
+        bb_up.append(m + 2 * std)
+        bb_lo.append(m - 2 * std)
+    return {
+        "candles": candles,
+        "ema9": ema9,
+        "ema21": ema21,
+        "bb_up": bb_up,
+        "bb_lo": bb_lo,
+        "text": txt,
+        "sig": sig,
+    }
 
 def get_po_realtime_tick(btn_name: str, ssid: str, tf: str = "1m"):
     ssid = (ssid or PO_STATE.get("ssid", "")).strip()
-    ensure_po_stream(ssid); asset, _ = _resolve_po_asset(btn_name)
-    if not ssid or not ssid.strip(): return None
-    _subscribe_asset(asset); ticks = LIVE_TICKS.get(asset)
-    return float(ticks[-1][1]) if ticks else None
-
-if PO_STATE.get("ssid"):
-    ensure_po_stream(PO_STATE["ssid"])
+    ensure_po_stream(ssid)
+    asset, _ = _resolve_po_asset(btn_name)
+    _subscribe_asset(asset)
+    tks = LIVE_TICKS.get(asset)
+    return float(tks[-1][1]) if tks else None
