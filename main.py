@@ -615,7 +615,7 @@ async def main(page: ft.Page):
                         fallback_pool.append((pct - 4, score, pair, txt, inferred))
 
         if state.get("ssid"):
-            po_tasks = list(po_engine.PO_OTC_PAIRS.keys()) + list(po_engine.PO_REAL_MAP.keys())
+            po_tasks = [k for k in list(po_engine.PO_OTC_PAIRS.keys())[:10] if k in po_engine.LIVE_TICKS] or ["OTC: EUR/USD"]
             po_res = await asyncio.gather(
                 *(asyncio.to_thread(po_engine.analyze_po_otc, nm, state["ssid"], state["tf"]) for nm in po_tasks),
                 return_exceptions=True,
