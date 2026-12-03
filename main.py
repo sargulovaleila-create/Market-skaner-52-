@@ -615,7 +615,7 @@ async def main(page: ft.Page):
                         fallback_pool.append((pct - 4, score, pair, txt, inferred))
 
         if state.get("ssid"):
-            po_tasks = list(po_engine.PO_OTC_PAIRS.keys())[:5]
+            po_tasks = list(po_engine.PO_OTC_PAIRS.keys()) + list(po_engine.PO_REAL_MAP.keys())
             po_res = await asyncio.gather(
                 *(asyncio.to_thread(po_engine.analyze_po_otc, nm, state["ssid"], state["tf"]) for nm in po_tasks),
                 return_exceptions=True,
@@ -1029,15 +1029,16 @@ async def main(page: ft.Page):
             try:
                 plist = list(engine.ALL_PAIRS)
                 if state.get("ssid"):
-                    plist.extend(list(po_engine.PO_OTC_PAIRS.keys()))
+                    po_engine.ensure_po_stream(state["ssid"])
+                    plist = list(po_engine.PO_OTC_PAIRS.keys()) + list(po_engine.PO_REAL_MAP.keys()) + plist
                 if not plist:
-                    await asyncio.sleep(10)
+                    await asyncio.sleep(3)
                     continue
-                batch = [plist[(idx + k) % len(plist)] for k in range(4)]
-                idx = (idx + 4) % len(plist)
+                batch = [plist[(idx + k) % len(plist)] for k in range(16)]
+                idx = (idx + 16) % len(plist)
 
                 def _eval_radar_pair(pr_name: str):
-                    if pr_name.startswith("OTC:") or pr_name in po_engine.PO_OTC_PAIRS:
+                    if pr_name.startswith(("OTC:", "PO:")) or pr_name in po_engine.PO_OTC_PAIRS or pr_name in po_engine.PO_REAL_MAP:
                         return po_engine.analyze_po_otc(pr_name, state.get("ssid", ""), state["tf"])
                     return engine.analyze_pretty(pr_name, state["tf"])
 
@@ -1050,12 +1051,12 @@ async def main(page: ft.Page):
                     if sig not in ("BUY", "SELL"):
                         continue
                     score, pct = calc_accuracy(txt)
-                    if score < 4 or pct < 82:
+                    if score < 4 or pct < 78:
                         continue
                     last_seen = radar_state["seen"].get(f"{pr}_{sig}", 0)
                     if now_t - last_seen < 300:
                         continue
-                    if pr.startswith("OTC:") or pr in po_engine.PO_OTC_PAIRS:
+                    if pr.startswith(("OTC:", "PO:")) or pr in po_engine.PO_OTC_PAIRS or pr in po_engine.PO_REAL_MAP:
                         ok_f, reason = True, "Pocket Option OTC поток подтверждён"
                     else:
                         ok_f, reason = await asyncio.to_thread(engine.sniper_filter, pr, state["tf"], sig)
@@ -1076,12 +1077,13 @@ async def main(page: ft.Page):
                     break
             except Exception:
                 pass
-            await asyncio.sleep(14)
+            await asyncio.sleep(2.5)
 
     page.add(tf_row, radar_box, status_txt, body_col)
     page.run_task(live_chart_loop)
     page.run_task(candle_timer_loop)
     page.run_task(outcome_checker_loop)
+    if state.get("ssid"): po_engine.ensure_po_stream(state["ssid"])
     page.run_task(signal_radar_loop)
     await render_tab()
 
