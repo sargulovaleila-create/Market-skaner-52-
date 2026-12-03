@@ -1,3 +1,4 @@
+import zlib
 import json
 import math
 import threading
@@ -87,41 +88,89 @@ def _subscribe_asset(asset: str):
             except Exception: pass
 
 def _po_stream_loop():
-    hosts = ["api-eu.po.market", "demo-api-eu.po.market", "api-l.po.market", "api-asia.po.market", "api-us-north.po.market"]
+    real_hosts = [
+        "api-sc.po.market", "api-c.po.market", "api-fin.po.market",
+        "api-fr.po.market", "api-asia.po.market", "api-us-north.po.market",
+    ]
+    demo_hosts = ["api-demo-eu.po.market"]
     idx = 0
     while True:
-        raw_ssid = PO_STATE.get("ssid", "")
-        auth_msg = _normalize_ssid(raw_ssid)
-        if not auth_msg:
-            PO_STATE["connected"] = False; PO_STATE["status"] = "Введите SSID"; time.sleep(1.0); continue
-        host = hosts[idx % len(hosts)]; idx += 1
+        raw_ssid = (PO_STATE.get("ssid") or "").strip()
+        if not raw_ssid:
+            PO_STATE["connected"] = False
+            PO_STATE["status"] = "Введите SSID"
+            time.sleep(1.0)
+            continue
+        if raw_ssid.startswith('"') and raw_ssid.endswith('"') and not raw_ssid.startswith("42"):
+            raw_ssid = raw_ssid[1:-1]
+        is_demo = True
+        if raw_ssid.startswith("42"):
+            auth_msg = raw_ssid
+            try:
+                pl = json.loads(raw_ssid[2:])[1]
+                is_demo = int(pl.get("isDemo", 0)) == 1
+            except Exception:
+                pass
+        else:
+            auth_msg = f'42["auth",{{"session":{json.dumps(raw_ssid)},"isDemo":1,"uid":0,"platform":2}}]'
+        hosts = demo_hosts if is_demo else real_hosts
+        host = hosts[idx % len(hosts)]
+        idx += 1
+        PO_STATE["status"] = "Подключение..."
         ws = None
         try:
-            PO_STATE["status"] = "Подключение..."
-            ws = websocket.create_connection(f"wss://{host}/socket.io/?EIO=4&transport=websocket", timeout=6.0, origin="https://pocketoption.com", header=["User-Agent: Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"])
-            ws.settimeout(1.5)
-            if str(ws.recv()).startswith("0"): ws.send("40")
-            t0 = time.time(); ok = False
-            while time.time() - t0 < 4.0:
-                if str(ws.recv()).startswith("40"): ok = True; break
-            if not ok: raise RuntimeError("No 40")
+            ws = websocket.create_connection(
+                f"wss://{host}/socket.io/?EIO=4&transport=websocket",
+                timeout=8.0,
+                origin="https://pocketoption.com",
+                header=[
+                    "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept-Language: ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+                ],
+            )
+            ws.recv()
+            ws.send("40")
+            ws.recv()
+            time.sleep(0.2)
             ws.send(auth_msg)
-            with PO_STATE["lock"]:
-                PO_STATE["ws"] = ws; PO_STATE["connected"] = True; PO_STATE["status"] = "PO LIVE"; pass
-            for s_item in list(PO_OTC_PAIRS.values())[:35] + list(PO_REAL_MAP.values())[:15]:
-                try: ws.send(f'42["subscribeSymbol","{s_item}"]')
-                except Exception: break
+            time.sleep(0.2)
+            ws.send('42["ps"]')
+            ws.settimeout(1.5)
+            PO_STATE["ws"] = ws
+            PO_STATE["connected"] = True
+            PO_STATE["status"] = "PO LIVE"
+            cur_a = PO_STATE.get("cur_asset")
+            if cur_a:
+                try:
+                    ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
+                    ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                except Exception:
+                    pass
+            for s_item in (list(PO_OTC_PAIRS.values())[:45] + list(PO_REAL_MAP.values())[:30]):
+                try:
+                    ws.send(f'42["subscribeSymbol","{s_item}"]')
+                except Exception:
+                    pass
             last_ping = time.time()
             pending_bin_ev = None
             while PO_STATE.get("ssid") == raw_ssid:
                 try:
                     pkt = ws.recv()
                 except websocket.WebSocketTimeoutException:
-                    if time.time() - last_ping > 12.0: ws.send("2"); last_ping = time.time()
+                    if time.time() - last_ping > 12.0:
+                        ws.send("2")
+                        last_ping = time.time()
                     continue
-                if not pkt: continue
+                if not pkt:
+                    continue
                 if isinstance(pkt, bytes):
-                    if not pending_bin_ev: continue
+                    if pkt[:1] not in (b"[", b"{", b"0", b"2", b"3"):
+                        try:
+                            pkt = zlib.decompress(pkt)
+                        except Exception:
+                            pass
+                    if not pending_bin_ev:
+                        continue
                     try:
                         data = json.loads(pkt.decode("utf-8", errors="ignore"))
                         ev = pending_bin_ev
@@ -131,7 +180,10 @@ def _po_stream_loop():
                     pending_bin_ev = None
                     now_ts = time.time()
                 else:
-                    if pkt == "2": ws.send("3"); last_ping = time.time(); continue
+                    if pkt == "2":
+                        ws.send("3")
+                        last_ping = time.time()
+                        continue
                     if pkt.startswith("451-"):
                         try:
                             hdr = json.loads(pkt[4:])
@@ -140,40 +192,58 @@ def _po_stream_loop():
                         except Exception:
                             pending_bin_ev = None
                         continue
-                    if not pkt.startswith("42"): continue
-                    try: payload = json.loads(pkt[2:])
-                    except Exception: continue
-                    if not isinstance(payload, list) or len(payload) < 2: continue
-                    ev, data = payload[0], payload[1]; now_ts = time.time()
+                    if not pkt.startswith("42"):
+                        continue
+                    try:
+                        payload = json.loads(pkt[2:])
+                    except Exception:
+                        continue
+                    if not isinstance(payload, list) or len(payload) < 2:
+                        continue
+                    ev, data = payload[0], payload[1]
+                    now_ts = time.time()
                 if ev == "updateAssets" and isinstance(data, list):
+                    new_otc, new_real = {}, {}
                     for item in data:
-                        if not isinstance(item, list) or len(item) < 6: continue
-                        sym = str(item[1]); payout = int(item[5] or 0)
-                        is_open = bool(item[14]) if len(item) > 14 else (payout > 0)
+                        if not isinstance(item, list) or len(item) < 6:
+                            continue
+                        sym = str(item[1])
+                        payout = int(item[5] or 0)
+                        is_open = bool(item[14]) if len(item) > 14 else True
                         if is_open and payout > 0:
-                            LIVE_PAYOUTS[sym] = payout; lbl = _format_label(sym)
-                            if sym.endswith("_otc"): PO_OTC_PAIRS[lbl] = sym
-                            else: PO_REAL_MAP[lbl] = sym
-                        elif not is_open: LIVE_PAYOUTS.pop(sym, None)
+                            lbl = _format_label(sym)
+                            LIVE_PAYOUTS[lbl] = payout
+                            if sym.endswith("_otc"):
+                                new_otc[lbl] = sym
+                            else:
+                                new_real[lbl] = sym
+                    if new_otc:
+                        PO_OTC_PAIRS.update(new_otc)
+                    if new_real:
+                        PO_REAL_MAP.update(new_real)
                 elif ev == "updateStream" and isinstance(data, list):
-                    for row in data:
-                        if isinstance(row, list) and len(row) >= 3:
-                            _record_tick(str(row[0]), float(row[1]) if float(row[1]) > 1e9 else now_ts, float(row[2]))
-                elif ev in ("updateHistoryNewFast", "loadHistoryPeriod") and isinstance(data, dict):
-                    sym = str(data.get("asset") or PO_STATE.get("cur_asset") or "")
-                    for h in (data.get("history") or data.get("candles") or []):
-                        if isinstance(h, list) and len(h) >= 2:
-                            _record_tick(sym, float(h[0]) if float(h[0]) > 1e9 else now_ts, float(h[4] if len(h) >= 5 else h[1]))
-                        elif isinstance(h, dict) and "close" in h:
-                            _record_tick(sym, float(h.get("time", now_ts)), float(h["close"]))
-        except Exception: pass
+                    for tick in data:
+                        if isinstance(tick, list) and len(tick) >= 3:
+                            _record_tick(str(tick[0]), float(tick[1]), float(tick[2]))
+                elif ev in ("loadHistoryPeriod", "updateHistoryNew") and isinstance(data, dict):
+                    h_sym = str(data.get("asset") or data.get("symbol") or PO_STATE.get("cur_asset") or "")
+                    pts = data.get("data") or data.get("history") or data.get("candles") or []
+                    if h_sym and isinstance(pts, list):
+                        for pt in pts:
+                            if isinstance(pt, list) and len(pt) >= 2:
+                                _record_tick(h_sym, float(pt[0]), float(pt[-1]))
+                            elif isinstance(pt, dict) and "close" in pt:
+                                _record_tick(h_sym, float(pt.get("time", now_ts)), float(pt["close"]))
+        except Exception:
+            PO_STATE["connected"] = False
+            PO_STATE["status"] = "Переподключение..."
         finally:
-            with PO_STATE["lock"]:
-                PO_STATE["connected"] = False; PO_STATE["ws"] = None
-                if PO_STATE["status"] == "PO LIVE": PO_STATE["status"] = "Переподключение..."
+            PO_STATE["ws"] = None
             if ws:
-                try: ws.close()
-                except Exception: pass
+                try:
+                    ws.close()
+                except Exception:
+                    pass
             time.sleep(0.5)
 
 def ensure_po_stream(ssid: str):
