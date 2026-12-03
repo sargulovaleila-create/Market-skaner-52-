@@ -454,7 +454,7 @@ async def main(page: ft.Page):
             status_txt.value = f"Подключение REAL-TIME потока {pair} ({state['tf']})..."
             page.update()
 
-        is_po = pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS)
+        is_po = pair.startswith("OTC:") or pair.startswith("PO:") or (pair in po_engine.PO_OTC_PAIRS) or (pair in po_engine.PO_REAL_MAP)
         if is_po:
             bundle = await asyncio.to_thread(po_engine.get_po_chart_bundle, pair, state.get("ssid", ""), state["tf"])
         else:

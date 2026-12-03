@@ -211,14 +211,21 @@ def _po_stream_loop():
                                     new_otc[lbl] = sym
                                 else:
                                     new_real[lbl] = sym
-                                try:
-                                    ws.send(f'42["subscribeSymbol","{sym}"]')
-                                except Exception:
-                                    pass
+                                pass
                         if new_otc:
                             PO_OTC_PAIRS.update(new_otc)
                         if new_real:
                             PO_REAL_MAP.update(new_real)
+                        if not subscribed:
+                            subscribed = True
+                            PO_STATE["connected"] = True
+                            PO_STATE["status"] = "PO LIVE"
+                            cur_a = PO_STATE.get("cur_asset") or "EURUSD_otc"
+                            try:
+                                ws.send(f'42["changeSymbol",{{"asset":"{cur_a}","period":60}}]')
+                                ws.send(f'42["subscribeSymbol","{cur_a}"]')
+                            except Exception:
+                                pass
                 elif isinstance(pl, list) and len(pl) >= 2 and pl[0] == "updateAssets" and isinstance(pl[1], list):
                     new_otc, new_real = {}, {}
                     for item in pl[1]:
