@@ -446,18 +446,8 @@ async def main(page: ft.Page):
         if state["live_pair"] != pair or not state["live_on"]:
             return
         body_col.controls.clear()
-        quick_pairs = ["BTC", "ETH", "ZOLOTO", "EURUSD", "GBPUSD", "USDJPY", "BRENT"]
-        q_row = ft.Row(
-            [ft.ElevatedButton(qp, height=30, bgcolor="#1D4ED8" if qp == pair else "#0D111A", color="#FFFFFF", on_click=lambda _, x=qp: page.run_task(open_asset, x)) for qp in quick_pairs],
-            spacing=5,
-            scroll=ft.ScrollMode.AUTO,
-        )
-        bal_val = state["bank"].get("balance", 100.0)
-        top_actions = ft.Row([
-            ft.ElevatedButton(f"💰 ${bal_val}", bgcolor="#111827", on_click=show_stats_view),
-            ft.ElevatedButton("🎯 НАЙТИ СИГНАЛ", bgcolor="#1D4ED8", color="#FFFFFF", on_click=lambda _: page.run_task(scan_top_signals, True)),
-        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        body_col.controls.extend([top_actions, q_row])
+        top_actions = ft.Row((ft.ElevatedButton("← К активам", height=32, bgcolor="#111827", color="#F8FAFC", on_click=lambda _: page.run_task(render_tab)), ft.Text(pair, size=13, weight=ft.FontWeight.BOLD, color="#38BDF8")), alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        body_col.controls.append(top_actions)
 
         if not bundle:
             rt_refs["bundle"] = None
@@ -489,7 +479,7 @@ async def main(page: ft.Page):
                 padding=11,
             )
             body_col.controls.append(chart_card)
-        status_txt.value = f"⚡ REAL-TIME: {pair} ({state['tf']}) • Баланс: ${bal_val}"
+        status_txt.value = f"⚡ LIVE ИМПУЛЬС: {pair} ({state['tf']})"
         page.update()
 
     async def live_chart_loop():
@@ -497,6 +487,7 @@ async def main(page: ft.Page):
 
         def push_tick_safe(price_val: float):
             now_t = time.time()
+            if bundle and isinstance(bundle.get("candles"), list): bundle.get("candles").append((int(now_t), price_val, price_val, price_val, price_val))
             if now_t - rt_refs["last_draw"] < 0.45:
                 return
             rt_refs["last_draw"] = now_t
@@ -554,7 +545,7 @@ async def main(page: ft.Page):
                 p_val = await asyncio.to_thread(engine.get_realtime_tick, pair)
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.55)
 
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
@@ -928,9 +919,8 @@ async def main(page: ft.Page):
 
         async def run_asset(asset_name: str):
             state["po_selected"] = asset_name
-            if sub == "FOREX":
-                await open_asset(asset_name)
-                return
+            await open_asset(asset_name)
+            return
             status_txt.value = f"Pocket Option ({sub}): {asset_name}..."
             page.update()
             if sub == "PO":
@@ -1137,7 +1127,7 @@ async def main(page: ft.Page):
                 pass
             await asyncio.sleep(2.5)
 
-    page.add(tf_row, radar_box, status_txt, body_col)
+    page.add(radar_box, status_txt, body_col)
     page.run_task(live_chart_loop)
     # page.run_task(candle_timer_loop) disabled for fast PO live
     page.run_task(outcome_checker_loop)
