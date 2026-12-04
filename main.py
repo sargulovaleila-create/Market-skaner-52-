@@ -921,7 +921,14 @@ async def main(page: ft.Page):
             if q_filter:
                 all_names = [n for n in all_names if q_filter in n.upper()]
         else:
-            all_names = list(po_engine.PO_REAL_MAP.keys()) if sub == "PO" else list(po_engine.PO_OTC_PAIRS.keys())
+            live_keys = [k for k, v in po_engine.LIVE_PAYOUTS.items() if (v or 0) > 0]
+            if sub == "PO":
+                live_sub = [k for k in live_keys if "OTC" not in k.upper()]
+                base_sub = list(po_engine.PO_REAL_MAP.keys())
+            else:
+                live_sub = [k for k in live_keys if "OTC" in k.upper()]
+                base_sub = list(po_engine.PO_OTC_PAIRS.keys())
+            all_names = list(dict.fromkeys(live_sub + base_sub))
             all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
             if high_only:
                 all_names = [n for n in all_names if po_engine.LIVE_PAYOUTS.get(n, 0) >= 80]
@@ -931,7 +938,7 @@ async def main(page: ft.Page):
                 state["po_selected"] = all_names[0]
 
         grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
-        for nm in all_names[:16]:
+        for nm in all_names[:150]:
             pay_v = po_engine.LIVE_PAYOUTS.get(nm)
             lbl_btn = f"{nm} • {pay_v}%" if pay_v else nm
             is_sel = (nm == state.get("po_selected"))
