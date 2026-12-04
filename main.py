@@ -104,52 +104,24 @@ def _build_ind_strip(bundle: dict, price_dir: int = 0) -> ft.Container:
         padding=6,
     )
 
-def build_candle_canvas(dict_bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
-    candles = dict_bundle.get("candles") or []
-    vals = []
-    for c in candles:
-        if isinstance(c, (list, tuple)) and len(c) >= 4:
-            vals.append(float(c[4] if len(c) >= 5 else c[3]))
-        elif isinstance(c, dict) and "close" in c:
-            vals.append(float(c["close"]))
-    if not vals:
-        vals = [1.0, 1.0]
-    if len(vals) == 1:
-        vals = [vals[0], vals[0]]
-
-    hi = max(vals)
-    lo = min(vals)
-    span = (hi - lo) if (hi - lo) > 1e-12 else max(abs(hi) * 1e-5, 1e-6)
-    pad_t, pad_b = 18.0, 18.0
-    plot_h = max(10.0, height - pad_t - pad_b)
-    n = len(vals)
-    step_x = float(width) / max(1, n - 1)
-
-    def y_of(v: float) -> float:
-        return pad_t + (hi - v) / span * plot_h
-
-    shapes = [
-        cv.Rect(0.0, 0.0, width, height, border_radius=12, paint=ft.Paint(color="#090D16")),
-    ]
-    for g in range(1, 4):
-        gy = pad_t + plot_h * (g / 4.0)
-        shapes.append(cv.Line(0.0, gy, width, gy, paint=ft.Paint(color="#182032", stroke_width=1)))
-
-    for i in range(n - 1):
-        x1 = i * step_x
-        x2 = (i + 1) * step_x
-        y1 = y_of(vals[i])
-        y2 = y_of(vals[i + 1])
-        shapes.append(cv.Line(x1, y1, x2, y2, paint=ft.Paint(color="#44EF4444", stroke_width=6.0)))
-        shapes.append(cv.Line(x1, y1, x2, y2, paint=ft.Paint(color="#EF4444", stroke_width=2.4)))
-
-    last_x = float(width) - 4.0
-    last_y = y_of(vals[-1])
-    shapes.append(cv.Circle(last_x, last_y, 6.5, paint=ft.Paint(color="#55EF4444")))
-    shapes.append(cv.Circle(last_x, last_y, 3.2, paint=ft.Paint(color="#FF5555")))
-
-    return cv.Canvas(shapes=shapes, width=width, height=height)
-
+def build_candle_canvas(dict_bundle, width=340, height=200):
+    cs=dict_bundle.get("candles") or ()
+    vals=list(float(c[4] if len(c)>=5 else c[3]) for c in cs if isinstance(c,(list,tuple)) and len(c)>=4)
+    no1=list(v for v in vals if abs(v-1.0)>1e-9)
+    vals=no1 if no1 else (vals if vals else list((0.0,0.0)))
+    vals=(list((vals[0],))*(36-len(vals))+vals) if len(vals)<36 else vals[-36:]
+    hi=max(vals);lo=min(vals);span=(hi-lo) if (hi-lo)>1e-12 else max(abs(hi)*1e-5,1e-6)
+    pt=20.0;ph=max(10.0,height-40.0);n=len(vals);sx=float(width)/max(1,n-1)
+    yof=lambda v: pt+(hi-v)/span*ph
+    sh=list((cv.Rect(0.0,0.0,width,height,border_radius=12,paint=ft.Paint(color="#090D16")),))
+    head=int(time.time()*8)%n
+    for i in range(n-1):
+        if 0<=((i-head)%n)<5: continue
+        x1=i*sx;x2=(i+1)*sx;y1=yof(vals[i]);y2=yof(vals[i+1]);db=(head-i)%n
+        sh.append(cv.Line(x1,y1,x2,y2,paint=ft.Paint(color="#FF3B3B" if db<=6 else ("#AAEF4444" if db<=18 else "#44EF4444"),stroke_width=2.8 if db<=6 else (2.0 if db<=18 else 1.4))))
+    sh.append(cv.Circle(head*sx,yof(vals[head]),7.0,paint=ft.Paint(color="#55EF4444")))
+    sh.append(cv.Circle(head*sx,yof(vals[head]),3.2,paint=ft.Paint(color="#FF4D4D")))
+    return cv.Canvas(shapes=sh,width=width,height=height)
 
 
 async def main(page: ft.Page):
@@ -288,7 +260,7 @@ async def main(page: ft.Page):
                 timer_text.value = f"⏳ До новой свечи ({state['tf']}): {rem} сек"
                 timer_text.color = "#FACC15"
             try:
-                page.update()
+                rt_refs.get("canvas").update() if rt_refs.get("canvas") else None
             except Exception:
                 pass
 
@@ -441,7 +413,7 @@ async def main(page: ft.Page):
         if is_po:
             bundle = await asyncio.to_thread(po_engine.get_po_chart_bundle, pair, state.get("ssid", ""), state["tf"])
         else:
-            bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
+            bundle = await asyncio.wait_for(asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"]), timeout=2.5)
 
         if state["live_pair"] != pair or not state["live_on"]:
             return
@@ -450,7 +422,7 @@ async def main(page: ft.Page):
         body_col.controls.append(top_actions)
 
         if not bundle:
-            p_fb = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"]) if is_po else await asyncio.to_thread(engine.get_realtime_tick, pair)
+            p_fb = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"]) if is_po else await asyncio.wait_for(asyncio.to_thread(engine.get_realtime_tick, pair), timeout=2.0)
             if p_fb is not None:
                 v_fb = float(p_fb); t_fb = int(time.time())
                 bundle = {"candles": list((t_fb - 60*(15-j), v_fb, v_fb, v_fb, v_fb) for j in range(15)), "text": f"{pair} ({state.get('tf')}) • LIVE", "sig": "WAIT"}
