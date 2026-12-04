@@ -104,24 +104,52 @@ def _build_ind_strip(bundle: dict, price_dir: int = 0) -> ft.Container:
         padding=6,
     )
 
-def build_candle_canvas(dict_bundle, width=340, height=200):
-    cs=dict_bundle.get("candles") or ()
-    vals=list(float(c[4] if len(c)>=5 else c[3]) for c in cs if isinstance(c,(list,tuple)) and len(c)>=4)
-    no1=list(v for v in vals if abs(v-1.0)>1e-9)
-    vals=no1 if no1 else (vals if vals else list((0.0,0.0)))
-    vals=(list((vals[0],))*(36-len(vals))+vals) if len(vals)<36 else vals[-36:]
-    hi=max(vals);lo=min(vals);span=(hi-lo) if (hi-lo)>1e-12 else max(abs(hi)*1e-5,1e-6)
-    pt=20.0;ph=max(10.0,height-40.0);n=len(vals);sx=float(width)/max(1,n-1)
-    yof=lambda v: pt+(hi-v)/span*ph
-    sh=list((cv.Rect(0.0,0.0,width,height,border_radius=12,paint=ft.Paint(color="#090D16")),))
-    head=int(time.time()*8)%n
-    for i in range(n-1):
-        if 0<=((i-head)%n)<5: continue
-        x1=i*sx;x2=(i+1)*sx;y1=yof(vals[i]);y2=yof(vals[i+1]);db=(head-i)%n
-        sh.append(cv.Line(x1,y1,x2,y2,paint=ft.Paint(color="#FF3B3B" if db<=6 else ("#AAEF4444" if db<=18 else "#44EF4444"),stroke_width=2.8 if db<=6 else (2.0 if db<=18 else 1.4))))
-    sh.append(cv.Circle(head*sx,yof(vals[head]),7.0,paint=ft.Paint(color="#55EF4444")))
-    sh.append(cv.Circle(head*sx,yof(vals[head]),3.2,paint=ft.Paint(color="#FF4D4D")))
-    return cv.Canvas(shapes=sh,width=width,height=height)
+def build_candle_canvas(dict_bundle: dict, width: float = 340, height: float = 200) -> cv.Canvas:
+    candles = dict_bundle.get("candles") or []
+    vals = []
+    for c in candles:
+        if isinstance(c, (list, tuple)) and len(c) >= 4:
+            vals.append(float(c[4] if len(c) >= 5 else c[3]))
+        elif isinstance(c, dict) and "close" in c:
+            vals.append(float(c["close"]))
+    if not vals:
+        vals = [1.0, 1.0]
+    if len(vals) == 1:
+        vals = [vals[0], vals[0]]
+
+    hi = max(vals)
+    lo = min(vals)
+    span = (hi - lo) if (hi - lo) > 1e-12 else max(abs(hi) * 1e-5, 1e-6)
+    pad_t, pad_b = 18.0, 18.0
+    plot_h = max(10.0, height - pad_t - pad_b)
+    n = len(vals)
+    step_x = float(width) / max(1, n - 1)
+
+    def y_of(v: float) -> float:
+        return pad_t + (hi - v) / span * plot_h
+
+    shapes = [
+        cv.Rect(0.0, 0.0, width, height, border_radius=12, paint=ft.Paint(color="#090D16")),
+    ]
+    for g in range(1, 4):
+        gy = pad_t + plot_h * (g / 4.0)
+        shapes.append(cv.Line(0.0, gy, width, gy, paint=ft.Paint(color="#182032", stroke_width=1)))
+
+    for i in range(n - 1):
+        x1 = i * step_x
+        x2 = (i + 1) * step_x
+        y1 = y_of(vals[i])
+        y2 = y_of(vals[i + 1])
+        shapes.append(cv.Line(x1, y1, x2, y2, paint=ft.Paint(color="#44EF4444", stroke_width=6.0)))
+        shapes.append(cv.Line(x1, y1, x2, y2, paint=ft.Paint(color="#EF4444", stroke_width=2.4)))
+
+    last_x = float(width) - 4.0
+    last_y = y_of(vals[-1])
+    shapes.append(cv.Circle(last_x, last_y, 6.5, paint=ft.Paint(color="#55EF4444")))
+    shapes.append(cv.Circle(last_x, last_y, 3.2, paint=ft.Paint(color="#FF5555")))
+
+    return cv.Canvas(shapes=shapes, width=width, height=height)
+
 
 
 async def main(page: ft.Page):
@@ -413,19 +441,24 @@ async def main(page: ft.Page):
         if is_po:
             bundle = await asyncio.to_thread(po_engine.get_po_chart_bundle, pair, state.get("ssid", ""), state["tf"])
         else:
-            bundle = await asyncio.wait_for(asyncio.to_thread(engine._fetch_forex_fast_rate, pair), timeout=2.5)
+            bundle = await asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"])
 
         if state["live_pair"] != pair or not state["live_on"]:
             return
         body_col.controls.clear()
-        top_actions = ft.Row((ft.ElevatedButton("← К активам", height=32, bgcolor="#111827", color="#F8FAFC", on_click=lambda _: page.run_task(render_tab)), ft.Text(pair, size=13, weight=ft.FontWeight.BOLD, color="#38BDF8")), alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        body_col.controls.append(top_actions)
+        quick_pairs = ["BTC", "ETH", "ZOLOTO", "EURUSD", "GBPUSD", "USDJPY", "BRENT"]
+        q_row = ft.Row(
+            [ft.ElevatedButton(qp, height=30, bgcolor="#1D4ED8" if qp == pair else "#0D111A", color="#FFFFFF", on_click=lambda _, x=qp: page.run_task(open_asset, x)) for qp in quick_pairs],
+            spacing=5,
+            scroll=ft.ScrollMode.AUTO,
+        )
+        bal_val = state["bank"].get("balance", 100.0)
+        top_actions = ft.Row([
+            ft.ElevatedButton(f"💰 ${bal_val}", bgcolor="#111827", on_click=show_stats_view),
+            ft.ElevatedButton("🎯 НАЙТИ СИГНАЛ", bgcolor="#1D4ED8", color="#FFFFFF", on_click=lambda _: page.run_task(scan_top_signals, True)),
+        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        body_col.controls.extend([top_actions, q_row])
 
-        if not bundle:
-            p_fb = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"]) if is_po else await asyncio.wait_for(asyncio.to_thread(engine._fetch_forex_fast_rate, pair), timeout=2.0)
-            if p_fb is not None:
-                v_fb = float(p_fb); t_fb = int(time.time())
-                bundle = {"candles": list((t_fb - 60*(15-j), v_fb, v_fb, v_fb, v_fb) for j in range(15)), "text": f"{pair} ({state.get('tf')}) • LIVE", "sig": "WAIT"}
         if not bundle:
             rt_refs["bundle"] = None
             err_hint = " (проверьте токен SSID во вкладке Pocket Option)" if is_po else ""
@@ -456,8 +489,7 @@ async def main(page: ft.Page):
                 padding=11,
             )
             body_col.controls.append(chart_card)
-        state["live_on"] = True
-        status_txt.value = f"⚡ LIVE ИМПУЛЬС: {pair} ({state['tf']})"
+        status_txt.value = f"⚡ REAL-TIME: {pair} ({state['tf']}) • Баланс: ${bal_val}"
         page.update()
 
     async def live_chart_loop():
@@ -465,7 +497,6 @@ async def main(page: ft.Page):
 
         def push_tick_safe(price_val: float):
             now_t = time.time()
-            if bundle and isinstance(bundle.get("candles"), list): bundle.get("candles").append((int(now_t), price_val, price_val, price_val, price_val))
             if now_t - rt_refs["last_draw"] < 0.45:
                 return
             rt_refs["last_draw"] = now_t
@@ -514,16 +545,16 @@ async def main(page: ft.Page):
                 sym = engine.CRYPTO_MAP[pair]
                 await asyncio.to_thread(crypto_ws_worker, sym, pair)
                 await asyncio.sleep(0.5)
-            elif pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS) or (pair in po_engine.PO_REAL_MAP):
+            elif pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS):
                 p_val = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"])
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.8)
             else:
                 p_val = await asyncio.to_thread(engine.get_realtime_tick, pair)
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
-                await asyncio.sleep(0.55)
+                await asyncio.sleep(0.25)
 
     async def scan_top_signals(run_now: bool = False):
         state["live_on"] = False
@@ -897,8 +928,9 @@ async def main(page: ft.Page):
 
         async def run_asset(asset_name: str):
             state["po_selected"] = asset_name
-            await open_asset(asset_name)
-            return
+            if sub == "FOREX":
+                await open_asset(asset_name)
+                return
             status_txt.value = f"Pocket Option ({sub}): {asset_name}..."
             page.update()
             if sub == "PO":
@@ -921,14 +953,7 @@ async def main(page: ft.Page):
             if q_filter:
                 all_names = [n for n in all_names if q_filter in n.upper()]
         else:
-            live_keys = [k for k, v in po_engine.LIVE_PAYOUTS.items() if (v or 0) > 0]
-            if sub == "PO":
-                live_sub = [k for k in live_keys if "OTC" not in k.upper()]
-                base_sub = list(po_engine.PO_REAL_MAP.keys())
-            else:
-                live_sub = [k for k in live_keys if "OTC" in k.upper()]
-                base_sub = list(po_engine.PO_OTC_PAIRS.keys())
-            all_names = list(dict.fromkeys(live_sub + base_sub))
+            all_names = list(po_engine.PO_REAL_MAP.keys()) if sub == "PO" else list(po_engine.PO_OTC_PAIRS.keys())
             all_names.sort(key=lambda x: (-po_engine.LIVE_PAYOUTS.get(x, 0), x))
             if high_only:
                 all_names = [n for n in all_names if po_engine.LIVE_PAYOUTS.get(n, 0) >= 80]
@@ -938,7 +963,7 @@ async def main(page: ft.Page):
                 state["po_selected"] = all_names[0]
 
         grid = ft.Row(wrap=True, spacing=6, run_spacing=6)
-        for nm in all_names[:150]:
+        for nm in all_names[:16]:
             pay_v = po_engine.LIVE_PAYOUTS.get(nm)
             lbl_btn = f"{nm} • {pay_v}%" if pay_v else nm
             is_sel = (nm == state.get("po_selected"))
@@ -1112,7 +1137,7 @@ async def main(page: ft.Page):
                 pass
             await asyncio.sleep(2.5)
 
-    page.add(radar_box, status_txt, body_col)
+    page.add(tf_row, radar_box, status_txt, body_col)
     page.run_task(live_chart_loop)
     # page.run_task(candle_timer_loop) disabled for fast PO live
     page.run_task(outcome_checker_loop)

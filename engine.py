@@ -804,29 +804,6 @@ def get_trade_tactic(pair: str, tf: str, sig: str, score: int):
     return base_exp, False, "⛔ Без догона (фиксированный вход 1 ставкой без перекрытия)"
 
 
-def _fetch_forex_fast_rate(pair: str):
-    p = pair.upper().replace("/", "").replace("=X", "").strip()
-    if len(p) != 6 or not p.isalpha():
-        return None
-    base, quote = p[:3], p[3:]
-    try:
-        r = requests.get(f"https://er-api.com{base}", timeout=2.2)
-        if r.status_code == 200:
-            rates = (r.json() or {}).get("rates") or {}
-            if quote in rates and rates[quote]:
-                return float(rates[quote])
-    except Exception:
-        pass
-    try:
-        r = requests.get(f"https://frankfurter.app{base}&to={quote}", timeout=2.2)
-        if r.status_code == 200:
-            rates = (r.json() or {}).get("rates") or {}
-            if quote in rates and rates[quote]:
-                return float(rates[quote])
-    except Exception:
-        pass
-    return None
-
 def get_realtime_tick(pair: str):
     try:
         if pair in CRYPTO_MAP:
@@ -860,4 +837,4 @@ def get_realtime_tick(pair: str):
                     return float(mp)
     except Exception:
         pass
-    return _fetch_forex_fast_rate(pair)
+    return None
