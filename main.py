@@ -260,7 +260,7 @@ async def main(page: ft.Page):
                 timer_text.value = f"⏳ До новой свечи ({state['tf']}): {rem} сек"
                 timer_text.color = "#FACC15"
             try:
-                rt_refs.get("canvas").update() if rt_refs.get("canvas") else None
+                page.update()
             except Exception:
                 pass
 
@@ -514,11 +514,11 @@ async def main(page: ft.Page):
                 sym = engine.CRYPTO_MAP[pair]
                 await asyncio.to_thread(crypto_ws_worker, sym, pair)
                 await asyncio.sleep(0.5)
-            elif pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS):
+            elif pair.startswith("OTC:") or (pair in po_engine.PO_OTC_PAIRS) or (pair in po_engine.PO_REAL_MAP):
                 p_val = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"])
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
                     push_tick_safe(p_val)
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(0.35)
             else:
                 p_val = await asyncio.to_thread(engine.get_realtime_tick, pair)
                 if p_val is not None and state["live_on"] and state["live_pair"] == pair:
