@@ -450,6 +450,11 @@ async def main(page: ft.Page):
         body_col.controls.append(top_actions)
 
         if not bundle:
+            p_fb = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"]) if is_po else await asyncio.to_thread(engine.get_realtime_tick, pair)
+            if p_fb is not None:
+                v_fb = float(p_fb); t_fb = int(time.time())
+                bundle = {"candles": list((t_fb - 60*(15-j), v_fb, v_fb, v_fb, v_fb) for j in range(15)), "text": f"{pair} ({state.get('tf')}) • LIVE", "sig": "WAIT"}
+        if not bundle:
             rt_refs["bundle"] = None
             err_hint = " (проверьте токен SSID во вкладке Pocket Option)" if is_po else ""
             body_col.controls.append(ft.Text(f"Нет данных по {pair}{err_hint}", color="#EF4444"))
@@ -479,6 +484,7 @@ async def main(page: ft.Page):
                 padding=11,
             )
             body_col.controls.append(chart_card)
+        state["live_on"] = True
         status_txt.value = f"⚡ LIVE ИМПУЛЬС: {pair} ({state['tf']})"
         page.update()
 
