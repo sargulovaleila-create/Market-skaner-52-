@@ -413,7 +413,7 @@ async def main(page: ft.Page):
         if is_po:
             bundle = await asyncio.to_thread(po_engine.get_po_chart_bundle, pair, state.get("ssid", ""), state["tf"])
         else:
-            bundle = await asyncio.wait_for(asyncio.to_thread(engine.get_chart_bundle, pair, state["tf"]), timeout=2.5)
+            bundle = await asyncio.wait_for(asyncio.to_thread(engine._fetch_forex_fast_rate, pair), timeout=2.5)
 
         if state["live_pair"] != pair or not state["live_on"]:
             return
@@ -422,7 +422,7 @@ async def main(page: ft.Page):
         body_col.controls.append(top_actions)
 
         if not bundle:
-            p_fb = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"]) if is_po else await asyncio.wait_for(asyncio.to_thread(engine.get_realtime_tick, pair), timeout=2.0)
+            p_fb = await asyncio.to_thread(po_engine.get_po_realtime_tick, pair, state.get("ssid", ""), state["tf"]) if is_po else await asyncio.wait_for(asyncio.to_thread(engine._fetch_forex_fast_rate, pair), timeout=2.0)
             if p_fb is not None:
                 v_fb = float(p_fb); t_fb = int(time.time())
                 bundle = {"candles": list((t_fb - 60*(15-j), v_fb, v_fb, v_fb, v_fb) for j in range(15)), "text": f"{pair} ({state.get('tf')}) • LIVE", "sig": "WAIT"}
